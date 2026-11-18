@@ -57,6 +57,9 @@ impl RsaPrivateKey {
             return Err(Error::OutOfRange);
         }
 
+        // `private_op` assumes p and q have the same width.
+        q.expand(&p);
+
         let public = RsaPublicKey::new(n, e)?;
         let p_montifier: SecretRsaPosIntModP = p.montifier().into();
         let q_montifier = q.montifier().into();
