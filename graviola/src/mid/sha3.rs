@@ -13,6 +13,7 @@ use crate::low::{
 };
 
 /// A context for incremental computation of SHA3-256.
+#[derive(Clone)]
 pub struct Sha3_256Context {
     sponge: Sponge<SHA3_256_R_BYTES, SHA_PAD_BYTE>,
 }
@@ -42,6 +43,7 @@ impl Sha3_256Context {
 }
 
 /// A context for incremental computation of SHA3-512.
+#[derive(Clone)]
 pub struct Sha3_512Context {
     sponge: Sponge<SHA3_512_R_BYTES, SHA_PAD_BYTE>,
 }
@@ -239,6 +241,7 @@ impl Shake256 {
 ///
 /// `s` is always owed a keccak-f before its next output, so squeezing
 /// never computes a permutation whose output goes unused.
+#[derive(Clone)]
 pub(crate) struct SqueezingSponge<const R: usize> {
     s: [u64; 25],
 }
@@ -401,6 +404,7 @@ impl SqueezingSponge4xShake128 {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Sponge<const R: usize, const PAD: u8> {
     sponge: SqueezingSponge<R>,
     buffer: Blockwise<R>,
@@ -546,6 +550,40 @@ pub(crate) const SHAKE_PAD_BYTE: u8 = 0b0001_1111;
 mod tests {
     use super::*;
     use crate::test::*;
+
+    #[test]
+    fn sha3_clone_preserves_partial_and_full_blocks() {
+        for len in [0, 1, 71, 72, 73, 135, 136, 137, 272] {
+            let input = vec![0x5a; len];
+            let mut h256 = Sha3_256Context::new();
+            h256.update(&input);
+            let mut copy256 = h256.clone();
+            h256.update(b"a");
+            copy256.update(b"b");
+            let mut expected256 = Sha3_256Context::new();
+            expected256.update(&input);
+            expected256.update(b"b");
+            assert_eq!(copy256.finish(), expected256.finish());
+            let mut expected256 = Sha3_256Context::new();
+            expected256.update(&input);
+            expected256.update(b"a");
+            assert_eq!(h256.finish(), expected256.finish());
+
+            let mut h512 = Sha3_512Context::new();
+            h512.update(&input);
+            let mut copy512 = h512.clone();
+            h512.update(b"a");
+            copy512.update(b"b");
+            let mut expected512 = Sha3_512Context::new();
+            expected512.update(&input);
+            expected512.update(b"b");
+            assert_eq!(copy512.finish(), expected512.finish());
+            let mut expected512 = Sha3_512Context::new();
+            expected512.update(&input);
+            expected512.update(b"a");
+            assert_eq!(h512.finish(), expected512.finish());
+        }
+    }
 
     #[test]
     fn hello() {
