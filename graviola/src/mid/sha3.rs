@@ -42,6 +42,46 @@ impl Sha3_256Context {
     pub const OUTPUT_SZ: usize = 32;
 }
 
+/// A context for incremental computation of SHA3-384.
+#[derive(Clone)]
+pub struct Sha3_384Context {
+    sponge: Sponge<SHA3_384_R_BYTES, SHA_PAD_BYTE>,
+}
+
+impl core::fmt::Debug for Sha3_384Context {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Sha3_384Context").finish_non_exhaustive()
+    }
+}
+
+impl Sha3_384Context {
+    /// Start a new SHA3-384 hash computation.
+    pub const fn new() -> Self {
+        Self { sponge: Sponge::new() }
+    }
+
+    /// Add `bytes` to the ongoing hash computation.
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.sponge.absorb(bytes);
+    }
+
+    /// Complete the SHA3-384 computation, returning the hash output.
+    pub fn finish(self) -> [u8; Self::OUTPUT_SZ] {
+        let mut digest = [0u8; Self::OUTPUT_SZ];
+        self.sponge.finish_into(&mut digest);
+        digest
+    }
+
+    /// The output size of SHA3-384.
+    pub const OUTPUT_SZ: usize = 48;
+}
+
+impl Default for Sha3_384Context {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A context for incremental computation of SHA3-512.
 #[derive(Clone)]
 pub struct Sha3_512Context {
@@ -531,6 +571,7 @@ pub(crate) const SHAKE_128_R_BYTES: usize = (1600 - 256) / 8;
 pub(crate) const SHAKE_256_R_BYTES: usize = (1600 - 512) / 8;
 
 pub(crate) const SHA3_256_R_BYTES: usize = (1600 - 512) / 8;
+pub(crate) const SHA3_384_R_BYTES: usize = (1600 - 768) / 8;
 const SHA3_512_R_BYTES: usize = (1600 - 1024) / 8;
 
 /// This is 0b01_1 in keccak bit ordering.
@@ -553,7 +594,7 @@ mod tests {
 
     #[test]
     fn sha3_clone_preserves_partial_and_full_blocks() {
-        for len in [0, 1, 71, 72, 73, 135, 136, 137, 272] {
+        for len in [0, 1, 71, 72, 73, 103, 104, 105, 135, 136, 137, 207, 208, 209, 272] {
             let input = vec![0x5a; len];
             let mut h256 = Sha3_256Context::new();
             h256.update(&input);
@@ -568,6 +609,20 @@ mod tests {
             expected256.update(&input);
             expected256.update(b"a");
             assert_eq!(h256.finish(), expected256.finish());
+
+            let mut h384 = Sha3_384Context::new();
+            h384.update(&input);
+            let mut copy384 = h384.clone();
+            h384.update(b"a");
+            copy384.update(b"b");
+            let mut expected384 = Sha3_384Context::new();
+            expected384.update(&input);
+            expected384.update(b"b");
+            assert_eq!(copy384.finish(), expected384.finish());
+            let mut expected384 = Sha3_384Context::new();
+            expected384.update(&input);
+            expected384.update(b"a");
+            assert_eq!(h384.finish(), expected384.finish());
 
             let mut h512 = Sha3_512Context::new();
             h512.update(&input);
@@ -596,6 +651,25 @@ mod tests {
         ctx.update(b"hello");
         assert_eq!(&ctx.finish(),
             b"\x75\xd5\x27\xc3\x68\xf2\xef\xe8\x48\xec\xf6\xb0\x73\xa3\x67\x67\x80\x08\x05\xe9\xee\xf2\xb1\x85\x7d\x5f\x98\x4f\x03\x6e\xb6\xdf\x89\x1d\x75\xf7\x2d\x9b\x15\x45\x18\xc1\xcd\x58\x83\x52\x86\xd1\xda\x9a\x38\xde\xba\x3d\xe9\x8b\x5a\x53\xe5\xed\x78\xa8\x49\x76");
+    }
+
+    #[test]
+    fn sha3_384_nist_abc() {
+        let mut ctx = Sha3_384Context::new();
+        ctx.update(b"abc");
+        assert_eq!(ctx.finish(), [0xec, 0x01, 0x49, 0x82, 0x88, 0x51, 0x6f, 0xc9, 0x26, 0x45, 0x9f, 0x58, 0xe2, 0xc6, 0xad, 0x8d, 0xf9, 0xb4, 0x73, 0xcb, 0x0f, 0xc0, 0x8c, 0x25, 0x96, 0xda, 0x7c, 0xf0, 0xe4, 0x9b, 0xe4, 0xb2, 0x98, 0xd8, 0x8c, 0xea, 0x92, 0x7a, 0xc7, 0xf5, 0x39, 0xf1, 0xed, 0xf2, 0x28, 0x37, 0x6d, 0x25]);
+    }
+
+    #[test]
+    fn sha3_384_chunked_input_matches_single_update() {
+        let input = vec![0x5a; 3 * SHA3_384_R_BYTES + 17];
+        let mut chunked = Sha3_384Context::new();
+        for chunk in input.chunks(37) {
+            chunked.update(chunk);
+        }
+        let mut single = Sha3_384Context::new();
+        single.update(&input);
+        assert_eq!(chunked.finish(), single.finish());
     }
 
     #[test]
@@ -867,6 +941,7 @@ mod tests {
         enum Kind {
             None,
             Sha3_256,
+            Sha3_384,
             Sha3_512,
         }
 
@@ -891,6 +966,7 @@ mod tests {
             fn on_meta(&mut self, meta: &str) {
                 self.kind = match meta {
                     "L = 256" => Kind::Sha3_256,
+                    "L = 384" => Kind::Sha3_384,
                     "L = 512" => Kind::Sha3_512,
                     _ => panic!("unhandled {meta:?}"),
                 };
@@ -904,6 +980,11 @@ mod tests {
                         Kind::None => {}
                         Kind::Sha3_256 => {
                             let mut h = Sha3_256Context::new();
+                            h.update(&self.message[..self.len]);
+                            assert_eq!(value.bytes(), h.finish());
+                        }
+                        Kind::Sha3_384 => {
+                            let mut h = Sha3_384Context::new();
                             h.update(&self.message[..self.len]);
                             assert_eq!(value.bytes(), h.finish());
                         }
@@ -926,6 +1007,14 @@ mod tests {
         );
         process_cavp(
             "../thirdparty/cavp/sha3/SHA3_256LongMsg.rsp",
+            &mut Cavp::default(),
+        );
+        process_cavp(
+            "../thirdparty/cavp/sha3/SHA3_384ShortMsg.rsp",
+            &mut Cavp::default(),
+        );
+        process_cavp(
+            "../thirdparty/cavp/sha3/SHA3_384LongMsg.rsp",
             &mut Cavp::default(),
         );
         process_cavp(
