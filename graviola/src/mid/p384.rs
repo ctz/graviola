@@ -1032,6 +1032,39 @@ mod tests {
     }
 
     #[test]
+    fn point_mixed_add() {
+        let mut p = JacobianMontPoint::from_affine(&CURVE_GENERATOR).double();
+        for _ in 0..1024 {
+            let q = p.double().as_affine();
+            let expect = p.add(&JacobianMontPoint::from_affine(&q));
+
+            let mut r = JacobianMontPoint::infinity();
+            low::p384_montjmixadd(&mut r.xyz, &p.xyz, &q.xy);
+            assert_eq!(r.as_affine().xy, expect.as_affine().xy);
+
+            // inverse points sum to infinity
+            let mut neg_q = q;
+            neg_q.xy[AffineMontPoint::Y].copy_from_slice(&q.y().negate_mod_p().0);
+            low::p384_montjmixadd(&mut r.xyz, &p.double().xyz, &neg_q.xy);
+            assert!(r.public_is_infinity());
+
+            p = expect;
+        }
+
+        // infinity on the left is supported
+        let mut r = JacobianMontPoint::zero();
+        low::p384_montjmixadd(
+            &mut r.xyz,
+            &JacobianMontPoint::infinity().xyz,
+            &CURVE_GENERATOR.xy,
+        );
+        assert_eq!(
+            r.xyz,
+            JacobianMontPoint::from_affine(&CURVE_GENERATOR).xyz
+        );
+    }
+
+    #[test]
     fn generate_key_2() {
         let scalar = Scalar::small_u64(2);
         let r = CURVE_GENERATOR.slow_multiply(&scalar);
