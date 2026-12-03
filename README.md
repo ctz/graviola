@@ -143,9 +143,10 @@ P256 base point multiplication uses a 7-bit exponent window with Booth encoding
 (this costs a 148KB constant table).
 Variable point multiplication uses a 5-bit exponent window with Booth encoding.
 
-P384 base and variable point multiplication both use a 5-bit exponent window with Booth encoding.
-(This means we're leaving a some P384 base point performance on the table, in exchange for code space.
-P384 performance seems to be less important than P256.)
+P384 base point multiplication uses a 5-bit exponent window with Booth encoding, using
+a table of 8 rows of 16 points (this costs a 12KB constant table).
+This means we're leaving some P384 base point performance on the table, in exchange for code space.
+Variable point multiplication uses a 5-bit exponent window with Booth encoding.
 
 Both use the same exponent representations for "public" and "secret" exponents --
 however the table selection for "public" exponents is specialized at compile-time.
