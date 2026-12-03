@@ -4,6 +4,17 @@
 use core::arch::aarch64::*;
 use core::mem;
 
+/// Viewing table as rows of 12 words width, copy the 12 words at
+/// table[idx - 1] into z.  If `idx` is zero or larger than `height`,
+/// `z` is set to zero.
+///
+/// This is useful to select an affine p384 point from a table of
+/// precomputed points.  An affine p384 point is the same size as a
+/// jacobian p256 point.
+pub(crate) fn bignum_aff_point_select_p384(z: &mut [u64; 12], table: &[u64], index: u8) {
+    super::bignum_point_select_p256::bignum_jac_point_select_p256(z, table, index)
+}
+
 /// Viewing table as rows of 18 words width, copy the 18 words at
 /// table[idx - 1] into z.  If `idx` is zero or larger than `height`,
 /// `z` is set to zero (ie, a jacobian point at infinity).

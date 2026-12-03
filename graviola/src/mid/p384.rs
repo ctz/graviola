@@ -337,6 +337,51 @@ impl AffineMontPoint {
             .as_affine()
     }
 
+    /// Returns table[i - 1] if index > 0, or else zero
+    fn lookup_w5(table: &AffineMontPointTableW5, index: u8) -> Self {
+        let mut r = Self::default();
+        low::bignum_aff_point_select_p384(&mut r.xy, table, index);
+        r
+    }
+
+    /// Returns table[i - 1]; index must be > 0
+    fn public_lookup_w5(table: &AffineMontPointTableW5, index: u8) -> Self {
+        let offs = (index - 1) as usize * 12;
+        Self {
+            xy: table[offs..offs + 12].try_into().unwrap(),
+        }
+    }
+
+    fn negate_y(&mut self) {
+        let neg_y = self.y().negate_mod_p();
+        self.xy[Self::Y].copy_from_slice(&neg_y.0);
+    }
+
+    fn maybe_negate_y(&mut self, sign: u8) {
+        let y = self.y();
+        let neg_y = y.negate_mod_p();
+        let result = FieldElement::select(&y, &neg_y, sign);
+        self.xy[Self::Y].copy_from_slice(&result.0);
+    }
+
+    #[cfg(test)]
+    fn public_precomp_comb_w5_slow(&self) -> AffineMontPointTableCombW5 {
+        let mut r = [[0; 192]; COMB_W5_ROWS];
+        let mut base = JacobianMontPoint::from_affine(self);
+
+        for row in r.iter_mut() {
+            let points = base.as_affine().public_precomp_w5();
+            let (points, _) = points.as_chunks::<18>();
+            let (out, _) = row.as_chunks_mut::<12>();
+            for (out, xyz) in out.iter_mut().zip(points) {
+                *out = JacobianMontPoint { xyz: *xyz }.as_affine().xy;
+            }
+            base.double_inplace_n(5 * COMB_W5_COLUMNS);
+        }
+
+        r
+    }
+
     fn public_precomp_w5(&self) -> JacobianMontPointTableW5 {
         let mut r = [JacobianMontPoint::zero(); 16];
 
@@ -429,11 +474,61 @@ impl JacobianMontPoint {
     }
 
     fn base_multiply(scalar: &Scalar) -> Self {
-        Self::multiply_w5(scalar, &precomp::CURVE_GENERATOR_PRECOMP_W5)
+        Self::multiply_comb_w5::<true>(scalar, &precomp::CURVE_GENERATOR_PRECOMP_COMB_W5)
     }
 
     fn public_base_multiply(scalar: &Scalar) -> Self {
-        Self::public_multiply_w5(scalar, &precomp::CURVE_GENERATOR_PRECOMP_W5)
+        Self::multiply_comb_w5::<false>(scalar, &precomp::CURVE_GENERATOR_PRECOMP_COMB_W5)
+    }
+
+    /// Multiply using a multi-row table for a fixed point.
+    ///
+    /// The 77 digits are processed as 10 columns (most significant first),
+    /// with 5 doublings between each.  Within a column, row `r` contributes
+    /// `digit[column + 10 * r] << (50 * r)`.
+    ///
+    /// The order of rows is important, because `p384_montjmixadd` doesn't
+    /// handle P + P.  Processing the most significant row first means that is
+    /// not reachable for any scalar < n.
+    ///
+    /// The reverse order does have exceptional scalars: see
+    /// `base_multiply_row_order`.
+    fn multiply_comb_w5<const SECRET: bool>(
+        scalar: &Scalar,
+        precomp: &AffineMontPointTableCombW5,
+    ) -> Self {
+        let digits = BoothRecodeW5::new(scalar);
+        let mut result = Self::infinity();
+
+        for column in (0..COMB_W5_COLUMNS).rev() {
+            for (row, table) in precomp.iter().enumerate().rev() {
+                let index = (column + row * COMB_W5_COLUMNS) * 5;
+                // the top row is incomplete
+                if index > BoothRecodeW5::FIRST_INDEX {
+                    continue;
+                }
+
+                let (digit, sign) = digits.term(index);
+
+                if SECRET {
+                    let mut tmp = AffineMontPoint::lookup_w5(table, digit);
+                    tmp.maybe_negate_y(sign);
+                    result.add_inplace_affine(&tmp, digit);
+                } else if digit > 0 {
+                    let mut tmp = AffineMontPoint::public_lookup_w5(table, digit);
+                    if sign > 0 {
+                        tmp.negate_y();
+                    }
+                    result.add_inplace_affine(&tmp, digit);
+                }
+            }
+
+            if column > 0 {
+                result.double_inplace_n(5);
+            }
+        }
+
+        result
     }
 
     fn multiply_w5(scalar: &Scalar, precomp: &JacobianMontPointTableW5) -> Self {
@@ -547,6 +642,16 @@ impl JacobianMontPoint {
         *self = r;
     }
 
+    /// Adds `p` to `self` if `digit` is non-zero.
+    ///
+    /// `p384_montjmixadd` supports `self` being infinity, but cannot
+    /// represent `p` being infinity.
+    fn add_inplace_affine(&mut self, p: &AffineMontPoint, digit: u8) {
+        let mut r = Self::infinity();
+        low::p384_montjmixadd(&mut r.xyz, &self.xyz, &p.xy);
+        *self = Self::select(self, &r, digit);
+    }
+
     #[must_use]
     fn add(&self, p: &Self) -> Self {
         let mut r = Self::infinity();
@@ -555,7 +660,6 @@ impl JacobianMontPoint {
     }
 
     /// Return p0 if select == 0, p1 otherwise
-    #[cfg(test)]
     #[must_use]
     fn select(p0: &Self, p1: &Self, select: u8) -> Self {
         let mut r = Self::zero();
@@ -798,7 +902,7 @@ impl Scalar {
         }
     }
 
-    /// Iterator of 76 * 5-bit elements, LSB first, sign bit and final flag is separate
+    /// Iterator of 77 * 5-bit elements, most significant first, sign bit and final flag is separate
     fn reversed_booth_recoded_w5(&self) -> BoothRecodeW5 {
         BoothRecodeW5::new(self)
     }
@@ -845,6 +949,9 @@ struct BoothRecodeW5 {
 }
 
 impl BoothRecodeW5 {
+    const FIRST_INDEX: usize = 380;
+    const MASK: u8 = (1 << (5 + 1)) - 1;
+
     fn new(scalar: &Scalar) -> Self {
         let mut bytes = [0u8; 49];
 
@@ -855,7 +962,24 @@ impl BoothRecodeW5 {
         bytes[32..40].copy_from_slice(&scalar.0[4].to_le_bytes());
         bytes[40..48].copy_from_slice(&scalar.0[5].to_le_bytes());
 
-        Self { bytes, index: 380 }
+        Self {
+            bytes,
+            index: Self::FIRST_INDEX,
+        }
+    }
+
+    /// Returns the (digit, sign) whose least significant bit is `index`.
+    fn term(&self, index: usize) -> (u8, u8) {
+        let value = match index {
+            0 => self.bytes[0] << 1,
+            _ => {
+                let offset = (index - 1) / 8;
+                let shift = (index - 1) % 8;
+                (((self.bytes[offset] as u16) | ((self.bytes[offset + 1] as u16) << 8)) >> shift)
+                    as u8
+            }
+        };
+        Self::recode(value & Self::MASK)
     }
 
     fn recode(v: u8) -> (u8, u8) {
@@ -875,23 +999,15 @@ impl Iterator for BoothRecodeW5 {
     type Item = (u8, u8, bool);
 
     fn next(&mut self) -> Option<Self::Item> {
-        const MASK: u8 = (1 << (5 + 1)) - 1;
-
         match self.index {
-            5..=380 => {
-                let offset = (self.index - 1) / 8;
-                let shift = (self.index - 1) % 8;
-                let value = (((self.bytes[offset] as u16) | ((self.bytes[offset + 1] as u16) << 8))
-                    >> shift) as u8
-                    & MASK;
-                let (digit, sign) = Self::recode(value);
+            5..=Self::FIRST_INDEX => {
+                let (digit, sign) = self.term(self.index);
                 self.index -= 5;
                 Some((digit, sign, false))
             }
 
             0 => {
-                let value = (self.bytes[0] << 1) & MASK;
-                let (digit, sign) = Self::recode(value);
+                let (digit, sign) = self.term(0);
                 self.index = usize::MAX;
                 Some((digit, sign, true))
             }
@@ -900,6 +1016,18 @@ impl Iterator for BoothRecodeW5 {
         }
     }
 }
+
+const COMB_W5_ROWS: usize = 8;
+const COMB_W5_COLUMNS: usize = 10;
+
+/// 8 tables of 16 affine points.
+///
+/// Table `r` contains 1..=16 multiples of `G << (50 * r)`.  See
+/// `JacobianMontPoint::multiply_comb_w5`.
+type AffineMontPointTableCombW5 = [AffineMontPointTableW5; COMB_W5_ROWS];
+
+/// 16 affine points
+type AffineMontPointTableW5 = [u64; 192];
 
 /// 16 jacobian points
 type JacobianMontPointTableW5 = [u64; 288];
@@ -1058,10 +1186,7 @@ mod tests {
             &JacobianMontPoint::infinity().xyz,
             &CURVE_GENERATOR.xy,
         );
-        assert_eq!(
-            r.xyz,
-            JacobianMontPoint::from_affine(&CURVE_GENERATOR).xyz
-        );
+        assert_eq!(r.xyz, JacobianMontPoint::from_affine(&CURVE_GENERATOR).xyz);
     }
 
     #[test]
@@ -1194,21 +1319,91 @@ mod tests {
     }
 
     #[test]
-    fn base_point_precomp_w5() {
-        let precomp = CURVE_GENERATOR.public_precomp_w5();
+    fn base_multiply_agrees_with_multiply_w5() {
+        let generator_w5 = CURVE_GENERATOR.public_precomp_w5();
+        let check = |scalar: &Scalar| {
+            let expect = JacobianMontPoint::multiply_w5(scalar, &generator_w5).as_affine();
+            let secret = JacobianMontPoint::base_multiply(scalar).as_affine();
+            let public = JacobianMontPoint::public_base_multiply(scalar).as_affine();
+            assert_eq!(secret.xy, expect.xy, "{:x?}", scalar.0);
+            assert_eq!(public.xy, expect.xy, "{:x?}", scalar.0);
+        };
+
+        for small in 1..=64 {
+            check(&Scalar::small_u64(small));
+
+            let mut near_order = CURVE_ORDER;
+            near_order[0] -= small;
+            check(&Scalar(near_order));
+        }
+
+        for bit in 0..384 {
+            let mut scalar = [0; 6];
+            scalar[bit / 64] = 1 << (bit % 64);
+            check(&Scalar(scalar));
+            scalar[bit / 64] |= scalar[bit / 64] - 1;
+            check(&Scalar(scalar).reduce_mod_n());
+        }
+
+        for _ in 0..256 {
+            let mut bytes = [0; Scalar::BYTES];
+            SystemRandom.fill(&mut bytes).unwrap();
+            check(&Scalar::from_bytes_reduced(&bytes).unwrap());
+        }
+
+        // zero
+        let zero = Scalar::default();
+        assert!(JacobianMontPoint::base_multiply(&zero).public_is_infinity());
+        assert!(JacobianMontPoint::public_base_multiply(&zero).public_is_infinity());
+    }
+
+    /// These scalars require P + P in `multiply_comb_w5` if rows are processed
+    /// in ascending order.
+    #[test]
+    fn base_multiply_row_order() {
+        let generator_w5 = CURVE_GENERATOR.public_precomp_w5();
+        for top in [
+            [0xffff_ffff_ffff_fbff, 0xffff_ffff_ffff_ffff],
+            [0xffff_ffff_ffff_ffff, 0xffff_fffc_7fff_ffff],
+            [0xffff_ffff_ffff_ffff, 0xffff_fffd_7fff_ffff],
+            [0xffff_ffff_ffff_ffff, 0xffff_fffe_7fff_ffff],
+        ] {
+            let scalar = Scalar([
+                0xecec_196a_ccc5_2973,
+                0x581a_0db2_48b0_a77a,
+                0xc763_4d81_fbb7_2ddf,
+                top[0],
+                0xffff_ffff_ffff_ffff,
+                top[1],
+            ]);
+            let expect = JacobianMontPoint::multiply_w5(&scalar, &generator_w5).as_affine();
+            let secret = JacobianMontPoint::base_multiply(&scalar).as_affine();
+            let public = JacobianMontPoint::public_base_multiply(&scalar).as_affine();
+            assert_eq!(secret.xy, expect.xy);
+            assert_eq!(public.xy, expect.xy);
+        }
+    }
+
+    #[test]
+    fn base_point_precomp_comb_w5() {
+        let precomp = CURVE_GENERATOR.public_precomp_comb_w5_slow();
 
         println!(
-            "pub(super) static CURVE_GENERATOR_PRECOMP_W5: super::JacobianMontPointTableW5 = ["
+            "pub(super) static CURVE_GENERATOR_PRECOMP_COMB_W5: super::AffineMontPointTableCombW5 = ["
         );
-        for (i, point) in (1..).zip(precomp.as_chunks::<18>().0.iter()) {
-            println!("// {i}G");
-            for p in point {
-                println!("            0x{p:016x}, ");
+        for (r, row) in precomp.iter().enumerate() {
+            println!("    // 1G..16G << {}", r * 5 * COMB_W5_COLUMNS);
+            println!("    [");
+            for w in row {
+                println!("        0x{w:016x},");
             }
+            println!("    ],");
         }
         println!("];");
 
         println!();
         println!("table size is {} bytes", size_of_val(&precomp));
+
+        assert_eq!(precomp, precomp::CURVE_GENERATOR_PRECOMP_COMB_W5);
     }
 }
