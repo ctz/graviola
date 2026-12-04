@@ -9,9 +9,9 @@ mod mlkem;
 /// All key exchange algorithms, in order of preference.
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
     X25519MLKEM768,
+    &P384 as &dyn SupportedKxGroup,
     &X25519 as &dyn SupportedKxGroup,
     &P256 as &dyn SupportedKxGroup,
-    &P384 as &dyn SupportedKxGroup,
 ];
 
 /// Key exchange using X25519.
