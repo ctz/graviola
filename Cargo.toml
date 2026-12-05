@@ -11,3 +11,11 @@ members = [
 [profile.bench]
 lto = "thin"
 debug = true
+
+# rustls-provider-test is only available from git; patch the other rustls
+# crates to the same source so their types unify.
+[patch.crates-io]
+rustls = { git = "https://github.com/rustls/rustls", branch = "jbp-provider-test" }
+rustls-aws-lc-rs = { git = "https://github.com/rustls/rustls", branch = "jbp-provider-test" }
+rustls-ring = { git = "https://github.com/rustls/rustls", branch = "jbp-provider-test" }
+rustls-util = { git = "https://github.com/rustls/rustls", branch = "jbp-provider-test" }

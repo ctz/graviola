@@ -20,6 +20,7 @@ http = "1"
 rustls = { version = "=0.24.0-dev.3", features = ["webpki"] }
 rustls-aws-lc-rs = { version = "=0.24.0-dev.3" }
 rustls-ring = { version = "=0.24.0-dev.3" }
+rustls-provider-test = { git = "https://github.com/rustls/rustls", branch = "jbp-provider-test" }
 rustls-util = { version = "=0.24.0-dev.3" }
 webpki-roots = "1"
 
