@@ -46,6 +46,7 @@ impl RsaPrivateKey {
         let p_len = p.len_bytes();
         if p.is_even()
             || q.is_even()
+            || q.len_bytes() != p_len
             || !(MIN_PRIVATE_MODULUS_BYTES..=MAX_PRIVATE_MODULUS_BYTES).contains(&p_len)
             || dp.is_zero()
             || dq.is_zero()

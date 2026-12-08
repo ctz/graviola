@@ -730,6 +730,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rejects_primes_of_different_lengths() {
+        // a longer q would make `private_op` combine residues of different
+        // widths, which used to panic on the first signature
+        let mut key =
+            pkix::RSAPrivateKey::from_bytes(include_bytes!("rsa/rsa2048.der")).unwrap();
+        let mut long_q = vec![0x3d];
+        long_q.extend_from_slice(key.prime2.as_ref());
+        key.prime2 = asn1::Integer::new(&long_q);
+        let mut buffer = [0u8; SigningKey::MAX_PKCS1_BUFFER_LEN];
+        let len = key.encode(&mut asn1::Encoder::new(&mut buffer)).unwrap();
+        assert_eq!(
+            SigningKey::from_pkcs1_der(&buffer[..len]).err(),
+            Some(Error::OutOfRange)
+        );
+    }
+
     /// `rsa2048.der`, with one of its components replaced by `value`.
     fn rsa2048_with(component: &str, value: &[u8]) -> Result<SigningKey, Error> {
         let mut key =
