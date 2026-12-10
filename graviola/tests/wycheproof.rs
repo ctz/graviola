@@ -88,7 +88,7 @@ struct Test {
 
 impl Test {
     fn has_flag(&self, s: &str) -> bool {
-        self.flags.contains(&s.to_string())
+        self.flags.iter().any(|flag| flag == s)
     }
 }
 
