@@ -64,8 +64,8 @@ impl AesHeaderProtection {
         sample: &[u8; 16],
         first: &mut u8,
         packet_number: &mut [u8],
-    ) {
-        cipher_in_place::<true>(&self.new_mask(sample), first, packet_number);
+    ) -> Result<(), Error> {
+        cipher_in_place::<true>(&self.new_mask(sample), first, packet_number)
     }
 
     /// Remove header protection from `first` and `packet_number`.
@@ -83,8 +83,8 @@ impl AesHeaderProtection {
         sample: &[u8; 16],
         first: &mut u8,
         packet_number: &mut [u8],
-    ) {
-        cipher_in_place::<false>(&self.new_mask(sample), first, packet_number);
+    ) -> Result<(), Error> {
+        cipher_in_place::<false>(&self.new_mask(sample), first, packet_number)
     }
 }
 
@@ -135,8 +135,8 @@ impl ChaCha20HeaderProtection {
         sample: &[u8; 16],
         first: &mut u8,
         packet_number: &mut [u8],
-    ) {
-        cipher_in_place::<true>(&self.new_mask(sample), first, packet_number);
+    ) -> Result<(), Error> {
+        cipher_in_place::<true>(&self.new_mask(sample), first, packet_number)
     }
 
     /// Remove header protection from `first` and `packet_number`.
@@ -154,8 +154,8 @@ impl ChaCha20HeaderProtection {
         sample: &[u8; 16],
         first: &mut u8,
         packet_number: &mut [u8],
-    ) {
-        cipher_in_place::<false>(&self.new_mask(sample), first, packet_number);
+    ) -> Result<(), Error> {
+        cipher_in_place::<false>(&self.new_mask(sample), first, packet_number)
     }
 }
 
@@ -167,9 +167,14 @@ impl Drop for ChaCha20HeaderProtection {
 
 /// Apply a header protection mask, as described in RFC9001 section 5.4.1.
 ///
-/// This function only masks as many packet number bytes as are both present
-/// in `packet_number` and indicated by the packet's first byte.
-fn cipher_in_place<const ENCRYPT: bool>(mask: &[u8; 5], first: &mut u8, packet_number: &mut [u8]) {
+/// Returns [`Error::InvalidPacketNumber`] without modifying `first` or
+/// `packet_number` if the packet number field is shorter than the length
+/// encoded in the header.
+fn cipher_in_place<const ENCRYPT: bool>(
+    mask: &[u8; 5],
+    first: &mut u8,
+    packet_number: &mut [u8],
+) -> Result<(), Error> {
     const LONG_HEADER_FORM: u8 = 0x80;
 
     // Long headers mask the low four bits of the first byte; short headers
@@ -187,11 +192,17 @@ fn cipher_in_place<const ENCRYPT: bool>(mask: &[u8; 5], first: &mut u8, packet_n
         ((*first ^ (mask[0] & first_mask)) & 0x03) as usize + 1
     };
 
+    if packet_number.len() < pn_len {
+        return Err(Error::InvalidPacketNumber);
+    }
+
     *first ^= mask[0] & first_mask;
 
     for (pn, m) in packet_number.iter_mut().zip(&mask[1..]).take(pn_len) {
         *pn ^= *m;
     }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -282,11 +293,13 @@ mod tests {
             0xdc, 0x9b,
         ];
 
-        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0xc0);
         assert_eq!(packet_number, [0x7b, 0x9a, 0xec, 0x34]);
 
-        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0xc3);
         assert_eq!(packet_number, [0x00, 0x00, 0x00, 0x02]);
     }
@@ -305,11 +318,13 @@ mod tests {
             0x41, 0x00,
         ];
 
-        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0xcf);
         assert_eq!(packet_number, [0xc0, 0xd9]);
 
-        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0xc1);
         assert_eq!(packet_number, [0x00, 0x01]);
     }
@@ -329,13 +344,44 @@ mod tests {
             0x5b, 0xfb,
         ];
 
-        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.encrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0x4c);
         assert_eq!(packet_number, [0xfe, 0x41, 0x89]);
 
-        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number);
+        k.decrypt_in_place(&sample, &mut packet_0, &mut packet_number)
+            .unwrap();
         assert_eq!(packet_0, 0x42);
         assert_eq!(packet_number, [0x00, 0xbf, 0xf4]);
+    }
+
+    #[test]
+    fn rejects_truncated_packet_number() {
+        let k = ChaCha20HeaderProtection::new(&[0x42; 32]).unwrap();
+        let sample = [0x77; 16];
+
+        // Encrypt: the header declares a four-byte packet number, but the
+        // caller only supplied one byte.
+        let mut first = 0x7b;
+        let mut packet_number = [0x11];
+        assert_eq!(
+            k.encrypt_in_place(&sample, &mut first, &mut packet_number),
+            Err(Error::InvalidPacketNumber)
+        );
+        assert_eq!(first, 0x7b, "the first byte must stay untouched on error");
+        assert_eq!(packet_number, [0x11], "the packet number must stay untouched");
+
+        // Decrypt: unmasking reveals a four-byte packet number, same short slice.
+        let mask = k.new_mask(&sample);
+        let plain_first = 0x43;
+        let masked_first = plain_first ^ (mask[0] & 0x1f);
+        let mut first = masked_first;
+        assert_eq!(
+            k.decrypt_in_place(&sample, &mut first, &mut packet_number),
+            Err(Error::InvalidPacketNumber)
+        );
+        assert_eq!(first, masked_first, "the first byte must stay untouched on error");
+        assert_eq!(packet_number, [0x11], "the packet number must stay untouched");
     }
 
     #[test]

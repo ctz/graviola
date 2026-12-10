@@ -8,6 +8,10 @@ pub enum Error {
     /// Some slice was the wrong length.
     WrongLength,
 
+    /// A QUIC packet number field was shorter than the length its header
+    /// declares.
+    InvalidPacketNumber,
+
     /// An compressed elliptic curve point encoding was encountered.
     NotUncompressed,
 
@@ -69,6 +73,12 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::WrongLength => write!(f, "some slice was the wrong length"),
+            Self::InvalidPacketNumber => {
+                write!(
+                    f,
+                    "a QUIC packet number was shorter than its header declares"
+                )
+            }
             Self::NotUncompressed => write!(
                 f,
                 "a compressed elliptic curve point encoding was encountered"

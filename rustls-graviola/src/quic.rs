@@ -211,14 +211,24 @@ enum HeaderProtectionCipher {
 }
 
 impl HeaderProtectionCipher {
-    fn encrypt_in_place(&self, sample: &[u8; 16], first: &mut u8, packet_number: &mut [u8]) {
+    fn encrypt_in_place(
+        &self,
+        sample: &[u8; 16],
+        first: &mut u8,
+        packet_number: &mut [u8],
+    ) -> Result<(), graviola::Error> {
         match self {
             Self::Aes(key) => key.encrypt_in_place(sample, first, packet_number),
             Self::ChaCha20(key) => key.encrypt_in_place(sample, first, packet_number),
         }
     }
 
-    fn decrypt_in_place(&self, sample: &[u8; 16], first: &mut u8, packet_number: &mut [u8]) {
+    fn decrypt_in_place(
+        &self,
+        sample: &[u8; 16],
+        first: &mut u8,
+        packet_number: &mut [u8],
+    ) -> Result<(), graviola::Error> {
         match self {
             Self::Aes(key) => key.decrypt_in_place(sample, first, packet_number),
             Self::ChaCha20(key) => key.decrypt_in_place(sample, first, packet_number),
@@ -240,8 +250,9 @@ impl quic::HeaderProtectionKey for HeaderProtectionKey {
             .map_err(|_| Error::General("sample of invalid length".into()))?;
         check_packet_number_len(packet_number)?;
 
-        self.0.encrypt_in_place(sample, first, packet_number);
-        Ok(())
+        self.0
+            .encrypt_in_place(sample, first, packet_number)
+            .map_err(|_| Error::General("packet number shorter than header declares".into()))
     }
 
     fn decrypt_in_place(
@@ -255,8 +266,9 @@ impl quic::HeaderProtectionKey for HeaderProtectionKey {
             .map_err(|_| Error::General("sample of invalid length".into()))?;
         check_packet_number_len(packet_number)?;
 
-        self.0.decrypt_in_place(sample, first, packet_number);
-        Ok(())
+        self.0
+            .decrypt_in_place(sample, first, packet_number)
+            .map_err(|_| Error::General("packet number shorter than header declares".into()))
     }
 
     fn sample_len(&self) -> usize {
