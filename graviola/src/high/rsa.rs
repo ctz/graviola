@@ -584,6 +584,28 @@ mod tests {
     }
 
     #[test]
+    fn unbalanced_primes() {
+        // p is 1024 bits, q is 1536 bits.
+        let private_key =
+            SigningKey::from_pkcs1_der(include_bytes!("rsa/rsa2560-p1024-q1536.der")).unwrap();
+        check_all_algs(&mut [0u8; 320], &private_key, &private_key.public_key());
+
+        // p is 2048 bits, q is 1536 bits.
+        let private_key =
+            SigningKey::from_pkcs1_der(include_bytes!("rsa/rsa3584-p2048-q1536.der")).unwrap();
+        check_all_algs(&mut [0u8; 448], &private_key, &private_key.public_key());
+    }
+
+    #[test]
+    fn unbalanced_primes_round_trip() {
+        // (the other key has p < q, so is reordered when loaded.)
+        let bytes = include_bytes!("rsa/rsa3584-p2048-q1536.der");
+        let private_key = SigningKey::from_pkcs1_der(bytes).unwrap();
+        let mut buf = [0u8; 4096];
+        assert_eq!(private_key.to_pkcs1_der(&mut buf).unwrap(), bytes);
+    }
+
+    #[test]
     fn signature_must_be_modulus_length() {
         let private_key = SigningKey::from_pkcs1_der(include_bytes!("rsa/rsa2048.der")).unwrap();
         let public_key = private_key.public_key();
