@@ -19,6 +19,7 @@ fn maj(x: u64, y: u64, z: u64) -> u64 {
 }
 
 #[inline]
+#[target_feature(enable = "bmi2")]
 fn bsig0(x: u64) -> u64 {
     // equiv. x.rotate_right(28) ^ x.rotate_right(34) ^ x.rotate_right(39)
     let mut ret;
@@ -41,6 +42,7 @@ fn bsig0(x: u64) -> u64 {
 }
 
 #[inline]
+#[target_feature(enable = "bmi2")]
 fn bsig1(x: u64) -> u64 {
     // equiv. x.rotate_right(14) ^ x.rotate_right(18) ^ x.rotate_right(41)
     let mut ret;
@@ -105,7 +107,8 @@ macro_rules! schedule_round {
 }
 
 #[target_feature(enable = "avx,avx2,bmi2")]
-fn sha512_quad_message_schedule(schedule: &mut [__m256i; 80], message: *const u64) {
+fn sha512_quad_message_schedule(schedule: &mut [__m256i; 80], blocks: &[u8; 512]) {
+    let message = blocks.as_ptr().cast::<u64>();
     // SAFETY: `message` is 16 x 64-bit words and readable
     unsafe {
         let gather_mask = _mm256_setr_epi64x(0, 16, 32, 48);
@@ -193,7 +196,7 @@ macro_rules! round {
 }
 
 #[target_feature(enable = "avx,avx2,bmi2")]
-fn sha512_compress_4_blocks(state: &mut [u64; 8], block4: *const u64) {
+fn sha512_compress_4_blocks(state: &mut [u64; 8], block4: &[u8; 512]) {
     let mut w = [_mm256_setzero_si256(); 80];
     sha512_quad_message_schedule(&mut w, block4);
 
@@ -332,8 +335,8 @@ fn sha512_compress_4_blocks(state: &mut [u64; 8], block4: *const u64) {
 
     // SAFETY: `state` is 8 x 64-bit words and writable
     unsafe {
-        _mm256_storeu_si256(state.as_ptr().add(0) as *mut _, save_abcd);
-        _mm256_storeu_si256(state.as_ptr().add(4) as *mut _, save_efgh);
+        _mm256_storeu_si256(state.as_mut_ptr().cast(), save_abcd);
+        _mm256_storeu_si256(state.as_mut_ptr().add(4).cast(), save_efgh);
     }
 }
 
@@ -406,7 +409,7 @@ macro_rules! schedule {
 /// That means we interleave computing four words of W, followed by
 /// four rounds.
 #[target_feature(enable = "avx,avx2,bmi2")]
-fn sha512_compress_block(state: &mut [u64; 8], block: &[u8]) {
+fn sha512_compress_block(state: &mut [u64; 8], block: &[u8; 128]) {
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
     let (w0_3, wk0_3) = input!(block, 0);
     round!(a, b, c, d, e, f, g, h, _mm256_extract_epi64(wk0_3, 0));
@@ -474,7 +477,7 @@ pub(in crate::low) fn sha512_compress_blocks(
     for block4 in iter4 {
         // SAFETY: `_token` proves caller checked cpu features for `bmi2`;
         // `avx` and `avx2` required by crate.
-        unsafe { sha512_compress_4_blocks(state, block4.as_ptr().cast()) };
+        unsafe { sha512_compress_4_blocks(state, block4) };
     }
 
     let (chunks, _) = remainder.as_chunks::<128>();
