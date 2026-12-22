@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
 
-/// Check whether Graviola works on the current CPU.
+/// Check whether the current CPU supports Graviola's required CPU features.
 pub fn is_cpu_supported() -> bool {
     crate::low::is_cpu_supported()
 }

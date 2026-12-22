@@ -225,15 +225,16 @@ pub(crate) fn test_toggle(id: &str, detected: bool) -> bool {
     }
 }
 
-pub(crate) fn verify_cpu_features() {
-    assert!(
-        is_cpu_supported(),
+#[cold]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(in crate::low) fn unsupported_cpu() -> ! {
+    panic!(
         "graviola requires adx, aes, avx, avx2, bmi1, and pclmulqdq CPU support. \
         (rebuild with VALGRIND_BUG_494162 for valgrind compatibility)"
     );
 }
 
-pub(crate) fn is_cpu_supported() -> bool {
+pub(in crate::low) fn has_required_features() -> bool {
     // these are the cpu features we require unconditionally.
     // this limits the library to x86_64 processors released after approx 2013.
     // there are more features required, but (eg)

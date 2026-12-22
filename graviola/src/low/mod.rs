@@ -26,6 +26,7 @@ mod generic {
     pub(super) mod sha512;
 
     full_platform! {
+        pub(super) mod cpu;
         pub(super) mod zeroise;
     }
 
@@ -44,6 +45,8 @@ full_platform! {
     mod posint;
 
     pub(crate) use entry::Entry;
+    pub(crate) use generic::cpu::is_cpu_supported;
+    use generic::cpu::verify_cpu_features;
     pub(crate) use generic::zeroise::{zeroise, zeroise_value};
     pub(crate) use posint::{PosInt, SecretPosInt};
 
@@ -56,8 +59,8 @@ cfg_if::cfg_if! {
     if #[cfg(target_arch = "x86_64")] {
         mod x86_64;
 
-        pub(in crate::low) use x86_64::cpu::{enter_cpu_state, zero_bytes, ct_compare_bytes, leave_cpu_state, verify_cpu_features};
-        pub(crate) use x86_64::cpu::is_cpu_supported;
+        use x86_64::cpu;
+        pub(in crate::low) use x86_64::cpu::{zero_bytes, ct_compare_bytes};
         pub(crate) use x86_64::chacha20;
         pub(crate) use x86_64::aes::AesKey;
         pub(crate) use x86_64::aes_gcm;
@@ -144,8 +147,8 @@ cfg_if::cfg_if! {
     } else if #[cfg(target_arch = "aarch64")] {
         mod aarch64;
 
-        pub(in crate::low) use aarch64::cpu::{enter_cpu_state, zero_bytes, ct_compare_bytes, leave_cpu_state, verify_cpu_features};
-        pub(crate) use aarch64::cpu::is_cpu_supported;
+        use aarch64::cpu;
+        pub(in crate::low) use aarch64::cpu::{zero_bytes, ct_compare_bytes};
         pub(crate) use aarch64::aes::AesKey;
         pub(crate) use aarch64::aes_gcm;
         pub(crate) use aarch64::bignum_add::bignum_add;

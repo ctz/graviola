@@ -1,7 +1,7 @@
 // Written for Graviola by Joe Birr-Pixton, 2024.
 // SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
 
-use super::{enter_cpu_state, leave_cpu_state, verify_cpu_features};
+use super::{cpu, verify_cpu_features};
 
 /// One of these should be made at library entry points: every `pub` function.
 ///
@@ -33,7 +33,7 @@ impl Entry {
     #[must_use]
     pub(crate) fn new_secret() -> Self {
         verify_cpu_features();
-        let cpu_state = enter_cpu_state();
+        let cpu_state = cpu::enter_cpu_state();
 
         Self {
             secret: true,
@@ -45,7 +45,7 @@ impl Entry {
 impl Drop for Entry {
     fn drop(&mut self) {
         if self.secret {
-            leave_cpu_state(self.cpu_state);
+            cpu::leave_cpu_state(self.cpu_state);
         }
     }
 }
