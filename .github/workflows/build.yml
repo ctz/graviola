@@ -76,3 +76,12 @@ jobs:
           env GRAVIOLA_CPU_DISABLE_sha=1 cargo test
           # test avx2/aesni aes-gcm & ML-KEM without avx512
           env GRAVIOLA_CPU_DISABLE_avx512bw=1 GRAVIOLA_CPU_DISABLE_avx512f=1 GRAVIOLA_CPU_DISABLE_vaes=1 cargo test
+
+      - name: Artificial CPU feature tests (aarch64)
+        if: runner.arch == 'ARM64' || matrix.cross == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          for feature in aes neon pmull sha2; do
+            echo "Disabling $feature"
+            env "GRAVIOLA_CPU_DISABLE_$feature=1" cargo test --lib rejects_unsupported_cpu -- --ignored
+          done

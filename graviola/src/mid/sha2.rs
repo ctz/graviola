@@ -220,6 +220,22 @@ impl Sha512Context {
 mod tests {
     use super::*;
 
+    #[cfg(all(target_arch = "aarch64", debug_assertions))]
+    #[test]
+    #[ignore = "requires a missing baseline CPU feature"]
+    #[should_panic(expected = "CPU support")]
+    fn sha256_finish_rejects_unsupported_cpu() {
+        Sha256Context::new().finish();
+    }
+
+    #[cfg(all(target_arch = "aarch64", debug_assertions))]
+    #[test]
+    #[ignore = "requires a missing baseline CPU feature"]
+    #[should_panic(expected = "CPU support")]
+    fn sha256_update_rejects_unsupported_cpu() {
+        Sha256Context::new().update(&[0; Sha256Context::BLOCK_SZ]);
+    }
+
     #[cfg(all(target_arch = "x86_64", debug_assertions))]
     #[test]
     #[ignore = "requires a missing baseline CPU feature"]
