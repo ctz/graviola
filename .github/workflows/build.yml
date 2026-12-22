@@ -64,9 +64,15 @@ jobs:
         run: env SLOW_TESTS=1 cargo test --release
 
       - name: Artificial CPU feature tests (x86_64)
-        if: runner.arch == 'X64'
+        if: runner.arch == 'X64' && matrix.cross == ''
+        shell: bash
         run: |
-          # test software fallbacks for sha256 and sha512
-          env GRAVIOLA_CPU_DISABLE_sha=1 GRAVIOLA_CPU_DISABLE_bmi2=1 cargo test
+          # Reject CPUs missing any one of the required features.
+          for feature in adx aes avx avx2 bmi1 bmi2 pclmulqdq; do
+            echo "Disabling $feature"
+            env "GRAVIOLA_CPU_DISABLE_$feature=1" cargo test --lib rejects_unsupported_cpu -- --ignored
+          done
+          # test the non-SHA-NI fallback for SHA-256
+          env GRAVIOLA_CPU_DISABLE_sha=1 cargo test
           # test avx2/aesni aes-gcm & ML-KEM without avx512
           env GRAVIOLA_CPU_DISABLE_avx512bw=1 GRAVIOLA_CPU_DISABLE_avx512f=1 GRAVIOLA_CPU_DISABLE_vaes=1 cargo test

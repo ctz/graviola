@@ -1,9 +1,10 @@
 # x86-64 CPU compatibility
 
-This tracks the compatibility of Intel CPU families since 2004.  These are automatically characterised by the Intel SDE tool.
-There are also a selection AMD CPUs that are characterised manually.
+This table tracks the compatibility of Intel CPU families since 2004. These are automatically characterised by the Intel SDE tool. There are also a selection AMD CPUs that are characterised manually.
 
-| Name | Supported? | AVX512-AES-GCM? | Details |
+AVX-512 acceleration for AES-GCM, SHA-3, and MLKEM is optional.
+
+| Name | Supported? | AVX512? | Details |
 | --- | --- | --- | --- |
 | AMD Zen 3 | :large_blue_circle: | :white_circle: | adx, aes, avx, avx2, ~~avx512bw~~, ~~avx512f~~, bmi1, bmi2, pclmulqdq, sha, ssse3, ~~vaes~~ |
 | AMD Zen 4 | :large_blue_circle: | :large_blue_circle: | adx, aes, avx, avx2, avx512bw, avx512f, avx512vl, bmi1, bmi2, pclmulqdq, sha, ssse3, vaes, vpclmulqdq |

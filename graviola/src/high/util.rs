@@ -6,6 +6,7 @@ pub fn is_cpu_supported() -> bool {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 
@@ -14,5 +15,12 @@ mod tests {
         // This assumes that Graviola is being built on a host that also supports
         // the minimum required runtime features.
         assert!(is_cpu_supported());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[ignore = "requires a missing baseline CPU feature"]
+    fn rejects_unsupported_cpu() {
+        assert!(!is_cpu_supported());
     }
 }

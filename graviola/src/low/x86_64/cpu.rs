@@ -229,7 +229,7 @@ pub(crate) fn test_toggle(id: &str, detected: bool) -> bool {
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub(in crate::low) fn unsupported_cpu() -> ! {
     panic!(
-        "graviola requires adx, aes, avx, avx2, bmi1, and pclmulqdq CPU support. \
+        "graviola requires adx, aes, avx, avx2, bmi1, bmi2, and pclmulqdq CPU support. \
         (rebuild with VALGRIND_BUG_494162 for valgrind compatibility)"
     );
 }
@@ -242,8 +242,9 @@ pub(in crate::low) fn has_required_features() -> bool {
     have_cpu_feature!("aes")
         && have_cpu_feature!("pclmulqdq")
         && have_cpu_feature!("bmi1")
+        && have_cpu_feature!("bmi2")
         && (have_cpu_feature!("adx") || option_env!("VALGRIND_BUG_494162").is_some())
-        && is_x86_feature_detected!("avx")
+        && have_cpu_feature!("avx")
         && have_cpu_feature!("avx2")
 }
 
