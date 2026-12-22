@@ -113,9 +113,12 @@ fn mul(h: &mut [u64; 3], r: &[u64; 2]) {
     //  * h uses at most 131 bits, and thus h[2] uses at most 3 bits
     //  * r[0] uses at most 60 bits
     //  * r[1] uses at most 60 bits
-    debug_assert!(h[2] < 1 << 3);
-    debug_assert!(r[0] < 1 << 60);
-    debug_assert!(r[1] < 1 << 60);
+    #[cfg(not(feature = "__ctgrind"))]
+    {
+        debug_assert!(h[2] < 1 << 3);
+        debug_assert!(r[0] < 1 << 60);
+        debug_assert!(r[1] < 1 << 60);
+    }
 
     //         h[2] h[1] h[0]
     // x                 r[0]
@@ -155,6 +158,7 @@ fn mul(h: &mut [u64; 3], r: &[u64; 2]) {
     let (f1, carry) = e1.overflowing_add(e3);
     let (f2, carry) = e2.carrying_add(e4, carry);
     let (f3, _) = e5.carrying_add(0, carry);
+    #[cfg(not(feature = "__ctgrind"))]
     debug_assert!(f3 < 1u64 << 63);
 
     // Partially reduce the result so it fits within 131 bits
