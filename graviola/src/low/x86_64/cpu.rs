@@ -207,9 +207,6 @@ cpu_feature_token!(HaveAvx512ForSha3, "avx512f", "avx512vl");
 // SHA256 using SHA-NI
 cpu_feature_token!(HaveSha256, "sha");
 
-// BMI2, useful for accelerating SHA-512
-cpu_feature_token!(HaveBmi2, "bmi2");
-
 #[cfg(not(debug_assertions))]
 pub(crate) fn test_toggle(_id: &str, detected: bool) -> bool {
     detected
@@ -225,15 +222,16 @@ pub(crate) fn test_toggle(id: &str, detected: bool) -> bool {
     }
 }
 
-pub(crate) fn verify_cpu_features() {
-    assert!(
-        is_cpu_supported(),
-        "graviola requires adx, aes, avx, avx2, bmi1, and pclmulqdq CPU support. \
+#[cold]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(in crate::low) fn unsupported_cpu() -> ! {
+    panic!(
+        "graviola requires adx, aes, avx, avx2, bmi1, bmi2, and pclmulqdq CPU support. \
         (rebuild with VALGRIND_BUG_494162 for valgrind compatibility)"
     );
 }
 
-pub(crate) fn is_cpu_supported() -> bool {
+pub(in crate::low) fn has_required_features() -> bool {
     // these are the cpu features we require unconditionally.
     // this limits the library to x86_64 processors released after approx 2013.
     // there are more features required, but (eg)
@@ -241,8 +239,9 @@ pub(crate) fn is_cpu_supported() -> bool {
     have_cpu_feature!("aes")
         && have_cpu_feature!("pclmulqdq")
         && have_cpu_feature!("bmi1")
+        && have_cpu_feature!("bmi2")
         && (have_cpu_feature!("adx") || option_env!("VALGRIND_BUG_494162").is_some())
-        && is_x86_feature_detected!("avx")
+        && have_cpu_feature!("avx")
         && have_cpu_feature!("avx2")
 }
 
