@@ -207,9 +207,6 @@ cpu_feature_token!(HaveAvx512ForSha3, "avx512f", "avx512vl");
 // SHA256 using SHA-NI
 cpu_feature_token!(HaveSha256, "sha");
 
-// BMI2, useful for accelerating SHA-512
-cpu_feature_token!(HaveBmi2, "bmi2");
-
 #[cfg(not(debug_assertions))]
 pub(crate) fn test_toggle(_id: &str, detected: bool) -> bool {
     detected
