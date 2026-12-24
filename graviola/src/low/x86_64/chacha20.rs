@@ -5,7 +5,9 @@
 use core::arch::x86_64::*;
 
 pub(crate) struct ChaCha20 {
+    // z07.high = SIGMA, z07.low = key0
     z07: __m256i,
+    // z8f.high = key1, z8f.low = nonce
     z8f: __m256i,
 }
 
@@ -113,167 +115,131 @@ fn format_key(key: &[u8; 32], nonce: &[u8; 16]) -> ChaCha20 {
     }
 }
 
+// Duplicate each 32-bit lane of `row` to fill all 8 lanes of a 256-bit column vector,
+// and return the columns low-order-first.
+#[target_feature(enable = "avx2")]
+fn dup_to_columns(row: __m128i) -> [__m256i; 4] {
+    [
+        _mm256_broadcastd_epi32(row),
+        _mm256_broadcastd_epi32(_mm_shuffle_epi32(row, 0b01010101)),
+        _mm256_broadcastd_epi32(_mm_shuffle_epi32(row, 0b10101010)),
+        _mm256_broadcastd_epi32(_mm_shuffle_epi32(row, 0b11111111)),
+    ]
+}
+
+// Transpose an array of column vectors into row vectors.
+#[target_feature(enable = "avx2")]
+fn columns_to_rows(cols: [__m256i; 4]) -> [__m256i; 4] {
+    let zip0 = _mm256_unpacklo_epi32(cols[0], cols[1]);
+    let zip1 = _mm256_unpackhi_epi32(cols[0], cols[1]);
+
+    let zip2 = _mm256_unpacklo_epi32(cols[2], cols[3]);
+    let zip3 = _mm256_unpackhi_epi32(cols[2], cols[3]);
+
+    [
+        _mm256_unpacklo_epi64(zip0, zip2),
+        _mm256_unpackhi_epi64(zip0, zip2),
+        _mm256_unpacklo_epi64(zip1, zip3),
+        _mm256_unpackhi_epi64(zip1, zip3),
+    ]
+}
+
 /// Computes 8 blocks.  Does _NOT_ handle ragged output.
 #[target_feature(enable = "avx2")]
 fn core_8x(t07: __m256i, z8f: &mut __m256i, xor_out_512: &mut [u8]) {
     let t8f = *z8f;
     *z8f = _mm256_add_epi32(*z8f, _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0, 8));
 
-    let z03_z03 = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t07, 1));
-    let z47_z47 = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t07, 0));
-    let z8b_z8b = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t8f, 1));
-    let zcf_zcf = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t8f, 0));
+    let mut col_a = dup_to_columns(_mm256_extracti128_si256(t07, 1));
+    let mut col_b = dup_to_columns(_mm256_extracti128_si256(t07, 0));
+    let mut col_c = dup_to_columns(_mm256_extracti128_si256(t8f, 1));
+    let mut col_d = dup_to_columns(_mm256_extracti128_si256(t8f, 0));
+    col_d[0] = _mm256_add_epi32(col_d[0], _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0));
 
-    let save_z03 = z03_z03;
-    let save_z47 = z47_z47;
-    let save_z8b = z8b_z8b;
-    let save_zcf = zcf_zcf;
-
-    let mut z03_z03 = [z03_z03; 4];
-    let mut z47_z47 = [z47_z47; 4];
-    let mut z8b_z8b = [z8b_z8b; 4];
-    let mut zcf_zcf = [zcf_zcf; 4];
-
-    zcf_zcf[0] = _mm256_add_epi32(zcf_zcf[0], _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0, 4));
-    zcf_zcf[1] = _mm256_add_epi32(zcf_zcf[1], _mm256_set_epi32(0, 0, 0, 1, 0, 0, 0, 5));
-    zcf_zcf[2] = _mm256_add_epi32(zcf_zcf[2], _mm256_set_epi32(0, 0, 0, 2, 0, 0, 0, 6));
-    zcf_zcf[3] = _mm256_add_epi32(zcf_zcf[3], _mm256_set_epi32(0, 0, 0, 3, 0, 0, 0, 7));
+    macro_rules! round {
+        ($($a:expr, $b:expr, $c:expr, $d:expr),+) => {
+            $( $a = _mm256_add_epi32($a, $b);                   )+
+            $( $d = rotate_left!(_mm256_xor_si256($d, $a), 16); )+
+            $( $c = _mm256_add_epi32($c, $d);                   )+
+            $( $b = rotate_left!(_mm256_xor_si256($b, $c), 12); )+
+            $( $a = _mm256_add_epi32($a, $b);                   )+
+            $( $d = rotate_left!(_mm256_xor_si256($d, $a), 8);  )+
+            $( $c = _mm256_add_epi32($c, $d);                   )+
+            $( $b = rotate_left!(_mm256_xor_si256($b, $c), 7);  )+
+        }
+    }
 
     for _ in 0..10 {
-        for i in 0..4 {
-            z03_z03[i] = _mm256_add_epi32(z03_z03[i], z47_z47[i]);
-        }
-        for i in 0..4 {
-            zcf_zcf[i] = _mm256_xor_si256(zcf_zcf[i], z03_z03[i]);
-        }
-        for z in &mut zcf_zcf {
-            *z = rotate_left!(*z, 16);
-        }
+        #[rustfmt::skip]
+        round!(
+            col_a[0], col_b[0], col_c[0], col_d[0],
+            col_a[1], col_b[1], col_c[1], col_d[1],
+            col_a[2], col_b[2], col_c[2], col_d[2],
+            col_a[3], col_b[3], col_c[3], col_d[3]
+        );
 
-        for i in 0..4 {
-            z8b_z8b[i] = _mm256_add_epi32(z8b_z8b[i], zcf_zcf[i]);
-        }
-        for i in 0..4 {
-            z47_z47[i] = _mm256_xor_si256(z47_z47[i], z8b_z8b[i]);
-        }
-        for z in &mut z47_z47 {
-            *z = rotate_left!(*z, 12);
-        }
-
-        for i in 0..4 {
-            z03_z03[i] = _mm256_add_epi32(z03_z03[i], z47_z47[i]);
-        }
-        for i in 0..4 {
-            zcf_zcf[i] = _mm256_xor_si256(zcf_zcf[i], z03_z03[i]);
-        }
-        for z in &mut zcf_zcf {
-            *z = rotate_left!(*z, 8);
-        }
-
-        for i in 0..4 {
-            z8b_z8b[i] = _mm256_add_epi32(z8b_z8b[i], zcf_zcf[i]);
-        }
-        for i in 0..4 {
-            z47_z47[i] = _mm256_xor_si256(z47_z47[i], z8b_z8b[i]);
-        }
-        for z in &mut z47_z47 {
-            *z = rotate_left!(*z, 7);
-        }
-
-        for z in &mut z47_z47 {
-            *z = _mm256_shuffle_epi32(*z, 0b00_11_10_01);
-        }
-        for z in &mut z8b_z8b {
-            *z = _mm256_shuffle_epi32(*z, 0b01_00_11_10);
-        }
-        for z in &mut zcf_zcf {
-            *z = _mm256_shuffle_epi32(*z, 0b10_01_00_11);
-        }
-
-        for i in 0..4 {
-            z03_z03[i] = _mm256_add_epi32(z03_z03[i], z47_z47[i]);
-        }
-        for i in 0..4 {
-            zcf_zcf[i] = _mm256_xor_si256(zcf_zcf[i], z03_z03[i]);
-        }
-        for z in &mut zcf_zcf {
-            *z = rotate_left!(*z, 16);
-        }
-
-        for i in 0..4 {
-            z8b_z8b[i] = _mm256_add_epi32(z8b_z8b[i], zcf_zcf[i]);
-        }
-        for i in 0..4 {
-            z47_z47[i] = _mm256_xor_si256(z47_z47[i], z8b_z8b[i]);
-        }
-        for z in &mut z47_z47 {
-            *z = rotate_left!(*z, 12);
-        }
-
-        for i in 0..4 {
-            z03_z03[i] = _mm256_add_epi32(z03_z03[i], z47_z47[i]);
-        }
-        for i in 0..4 {
-            zcf_zcf[i] = _mm256_xor_si256(zcf_zcf[i], z03_z03[i]);
-        }
-        for z in &mut zcf_zcf {
-            *z = rotate_left!(*z, 8);
-        }
-
-        for i in 0..4 {
-            z8b_z8b[i] = _mm256_add_epi32(z8b_z8b[i], zcf_zcf[i]);
-        }
-        for i in 0..4 {
-            z47_z47[i] = _mm256_xor_si256(z47_z47[i], z8b_z8b[i]);
-        }
-        for z in &mut z47_z47 {
-            *z = rotate_left!(*z, 7);
-        }
-
-        for z in &mut z47_z47 {
-            *z = _mm256_shuffle_epi32(*z, 0b10_01_00_11);
-        }
-        for z in &mut z8b_z8b {
-            *z = _mm256_shuffle_epi32(*z, 0b01_00_11_10);
-        }
-        for z in &mut zcf_zcf {
-            *z = _mm256_shuffle_epi32(*z, 0b00_11_10_01);
-        }
+        #[rustfmt::skip]
+        round!(
+            col_a[0], col_b[1], col_c[2], col_d[3],
+            col_a[1], col_b[2], col_c[3], col_d[0],
+            col_a[2], col_b[3], col_c[0], col_d[1],
+            col_a[3], col_b[0], col_c[1], col_d[2]
+        );
     }
 
-    for i in 0..4 {
-        z03_z03[i] = _mm256_add_epi32(z03_z03[i], save_z03);
-        z47_z47[i] = _mm256_add_epi32(z47_z47[i], save_z47);
-        z8b_z8b[i] = _mm256_add_epi32(z8b_z8b[i], save_z8b);
-        zcf_zcf[i] = _mm256_add_epi32(zcf_zcf[i], save_zcf);
+    let mut row_a = columns_to_rows(col_a);
+    for a in row_a.iter_mut() {
+        *a = _mm256_add_epi32(
+            *a,
+            _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t07, 1)),
+        );
     }
-
-    // reapply counter adjustments as save_zcf did not include them
-    zcf_zcf[0] = _mm256_add_epi32(zcf_zcf[0], _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0, 4));
-    zcf_zcf[1] = _mm256_add_epi32(zcf_zcf[1], _mm256_set_epi32(0, 0, 0, 1, 0, 0, 0, 5));
-    zcf_zcf[2] = _mm256_add_epi32(zcf_zcf[2], _mm256_set_epi32(0, 0, 0, 2, 0, 0, 0, 6));
-    zcf_zcf[3] = _mm256_add_epi32(zcf_zcf[3], _mm256_set_epi32(0, 0, 0, 3, 0, 0, 0, 7));
+    let mut row_b = columns_to_rows(col_b);
+    for b in row_b.iter_mut() {
+        *b = _mm256_add_epi32(
+            *b,
+            _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t07, 0)),
+        );
+    }
+    let mut row_c = columns_to_rows(col_c);
+    for c in row_c.iter_mut() {
+        *c = _mm256_add_epi32(
+            *c,
+            _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t8f, 1)),
+        );
+    }
+    let mut row_d = columns_to_rows(col_d);
+    for d in row_d.iter_mut() {
+        *d = _mm256_add_epi32(
+            *d,
+            _mm256_broadcastsi128_si256(_mm256_extracti128_si256(t8f, 0)),
+        );
+    }
+    row_d[0] = _mm256_add_epi32(row_d[0], _mm256_set_epi32(0, 0, 0, 4, 0, 0, 0, 0));
+    row_d[1] = _mm256_add_epi32(row_d[1], _mm256_set_epi32(0, 0, 0, 5, 0, 0, 0, 1));
+    row_d[2] = _mm256_add_epi32(row_d[2], _mm256_set_epi32(0, 0, 0, 6, 0, 0, 0, 2));
+    row_d[3] = _mm256_add_epi32(row_d[3], _mm256_set_epi32(0, 0, 0, 7, 0, 0, 0, 3));
 
     // our eight output keystream blocks
-    let a0 = _mm256_permute2x128_si256(z03_z03[0], z47_z47[0], 0b0011_0001);
-    let a1 = _mm256_permute2x128_si256(z8b_z8b[0], zcf_zcf[0], 0b0011_0001);
-    let b0 = _mm256_permute2x128_si256(z03_z03[1], z47_z47[1], 0b0011_0001);
-    let b1 = _mm256_permute2x128_si256(z8b_z8b[1], zcf_zcf[1], 0b0011_0001);
+    let a0 = _mm256_permute2x128_si256(row_a[0], row_b[0], 0b0010_0000);
+    let a1 = _mm256_permute2x128_si256(row_c[0], row_d[0], 0b0010_0000);
+    let b0 = _mm256_permute2x128_si256(row_a[1], row_b[1], 0b0010_0000);
+    let b1 = _mm256_permute2x128_si256(row_c[1], row_d[1], 0b0010_0000);
 
-    let c0 = _mm256_permute2x128_si256(z03_z03[2], z47_z47[2], 0b0011_0001);
-    let c1 = _mm256_permute2x128_si256(z8b_z8b[2], zcf_zcf[2], 0b0011_0001);
-    let d0 = _mm256_permute2x128_si256(z03_z03[3], z47_z47[3], 0b0011_0001);
-    let d1 = _mm256_permute2x128_si256(z8b_z8b[3], zcf_zcf[3], 0b0011_0001);
+    let c0 = _mm256_permute2x128_si256(row_a[2], row_b[2], 0b0010_0000);
+    let c1 = _mm256_permute2x128_si256(row_c[2], row_d[2], 0b0010_0000);
+    let d0 = _mm256_permute2x128_si256(row_a[3], row_b[3], 0b0010_0000);
+    let d1 = _mm256_permute2x128_si256(row_c[3], row_d[3], 0b0010_0000);
 
-    let e0 = _mm256_permute2x128_si256(z03_z03[0], z47_z47[0], 0b0010_0000);
-    let e1 = _mm256_permute2x128_si256(z8b_z8b[0], zcf_zcf[0], 0b0010_0000);
-    let f0 = _mm256_permute2x128_si256(z03_z03[1], z47_z47[1], 0b0010_0000);
-    let f1 = _mm256_permute2x128_si256(z8b_z8b[1], zcf_zcf[1], 0b0010_0000);
+    let e0 = _mm256_permute2x128_si256(row_a[0], row_b[0], 0b0011_0001);
+    let e1 = _mm256_permute2x128_si256(row_c[0], row_d[0], 0b0011_0001);
+    let f0 = _mm256_permute2x128_si256(row_a[1], row_b[1], 0b0011_0001);
+    let f1 = _mm256_permute2x128_si256(row_c[1], row_d[1], 0b0011_0001);
 
-    let g0 = _mm256_permute2x128_si256(z03_z03[2], z47_z47[2], 0b0010_0000);
-    let g1 = _mm256_permute2x128_si256(z8b_z8b[2], zcf_zcf[2], 0b0010_0000);
-    let h0 = _mm256_permute2x128_si256(z03_z03[3], z47_z47[3], 0b0010_0000);
-    let h1 = _mm256_permute2x128_si256(z8b_z8b[3], zcf_zcf[3], 0b0010_0000);
+    let g0 = _mm256_permute2x128_si256(row_a[2], row_b[2], 0b0011_0001);
+    let g1 = _mm256_permute2x128_si256(row_c[2], row_d[2], 0b0011_0001);
+    let h0 = _mm256_permute2x128_si256(row_a[3], row_b[3], 0b0011_0001);
+    let h1 = _mm256_permute2x128_si256(row_c[3], row_d[3], 0b0011_0001);
 
     let ptr: *mut __m256i = xor_out_512.as_mut_ptr().cast();
 
@@ -392,9 +358,9 @@ fn core_2x(t07: __m256i, z8f: &mut __m256i, xor_out: &mut [u8]) {
         z47_z47 = _mm256_xor_si256(z47_z47, z8b_z8b);
         z47_z47 = rotate_left!(z47_z47, 7);
 
-        z47_z47 = _mm256_shuffle_epi32(z47_z47, 0b00_11_10_01);
-        z8b_z8b = _mm256_shuffle_epi32(z8b_z8b, 0b01_00_11_10);
-        zcf_zcf = _mm256_shuffle_epi32(zcf_zcf, 0b10_01_00_11);
+        z03_z03 = _mm256_shuffle_epi32(z03_z03, 0b10_01_00_11);
+        z8b_z8b = _mm256_shuffle_epi32(z8b_z8b, 0b00_11_10_01);
+        zcf_zcf = _mm256_shuffle_epi32(zcf_zcf, 0b01_00_11_10);
 
         z03_z03 = _mm256_add_epi32(z03_z03, z47_z47);
         zcf_zcf = _mm256_xor_si256(zcf_zcf, z03_z03);
@@ -412,9 +378,9 @@ fn core_2x(t07: __m256i, z8f: &mut __m256i, xor_out: &mut [u8]) {
         z47_z47 = _mm256_xor_si256(z47_z47, z8b_z8b);
         z47_z47 = rotate_left!(z47_z47, 7);
 
-        z47_z47 = _mm256_shuffle_epi32(z47_z47, 0b10_01_00_11);
-        z8b_z8b = _mm256_shuffle_epi32(z8b_z8b, 0b01_00_11_10);
-        zcf_zcf = _mm256_shuffle_epi32(zcf_zcf, 0b00_11_10_01);
+        z03_z03 = _mm256_shuffle_epi32(z03_z03, 0b00_11_10_01);
+        z8b_z8b = _mm256_shuffle_epi32(z8b_z8b, 0b10_01_00_11);
+        zcf_zcf = _mm256_shuffle_epi32(zcf_zcf, 0b01_00_11_10);
     }
 
     let z03_z03 = _mm256_add_epi32(z03_z03, save_z03);
