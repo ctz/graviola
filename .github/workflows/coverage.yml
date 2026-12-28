@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-          - os: macos-latest
+          - os: ubuntu-24.04-arm
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -32,22 +32,21 @@ jobs:
           toolchain: stable
           components: llvm-tools
 
-      - name: Install valgrind on Linux
-        if: runner.os == 'Linux'
+      - name: Install valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
       - uses: actions/checkout@v4
-        if: runner.os == 'Linux'
+        if: runner.arch == 'X64'
         with:
           repository: ctz/intel-sde
           path: thirdparty/intel-sde
           persist-credentials: false
 
       - name: Set up Intel SDE
-        if: runner.os == 'Linux'
+        if: runner.arch == 'X64'
         run: |
           echo "PATH=$(pwd)/thirdparty/intel-sde:$PATH" >> $GITHUB_ENV
 
