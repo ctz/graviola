@@ -73,7 +73,7 @@ We are grateful to:
 - [s2n-bignum]: formally verified assembler for
     - P256, P384, P521 field arithmetic and group operations
     - x25519
-    - ML-KEM-768 underlying arithmetic
+    - ML-KEM underlying arithmetic
     - SHA-3 Keccak-f
     - Big integer arithmetic
 - [wycheproof]: collated test vectors for all algorithms.
@@ -110,6 +110,7 @@ We are grateful to:
 - [x] P256
 - [x] P384
 - [x] ML-KEM-768
+- [x] ML-KEM-1024
 
 ### AEADs
 
@@ -161,7 +162,7 @@ and is written in AVX2/Neon intrinsics.
 
 X25519 directly uses the s2n-bignum implementation.
 
-### ML-KEM-768
+### ML-KEM-768 and ML-KEM-1024
 The core polynomial arithmetic -- the NTT, inverse NTT, base multiplication
 and reduction -- is provided by s2n-bignum (contributed by the mlkem-native
 developers).  The surrounding FIPS-203 construction (key generation,
