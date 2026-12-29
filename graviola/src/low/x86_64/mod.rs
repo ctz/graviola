@@ -63,6 +63,7 @@ pub(crate) mod edwards25519_scalarmuldouble;
 pub(crate) mod ghash;
 pub(crate) mod mlkem;
 pub(crate) mod mlkem_basemul_k3;
+pub(crate) mod mlkem_basemul_k4;
 pub(crate) mod mlkem_frombytes;
 pub(crate) mod mlkem_intt;
 pub(crate) mod mlkem_mulcache_compute;

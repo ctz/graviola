@@ -139,6 +139,23 @@ if __name__ == "__main__":
         parse_file(input, d)
 
     with (
+        open("../../thirdparty/s2n-bignum/x86/mlkem/mlkem_basemul_k4.S") as input,
+        open("../../graviola/src/low/x86_64/mlkem_basemul_k4.rs", "w") as output,
+    ):
+        d = RustDriver(output, Architecture_amd64)
+        d.emit_rust_function(
+            "mlkem_basemul_k4",
+            parameter_map=[
+                ("inout", "r.as_mut_ptr() => _"),
+                ("inout", "a.as_ptr() => _"),
+                ("inout", "b.as_ptr() => _"),
+                ("inout", "bt.as_ptr() => _"),
+            ],
+            rust_decl="fn mlkem_basemul_k4(r: &mut [i16; 256], a: &[i16; 1024], b: &[i16; 1024], bt: &[i16; 512])",
+        )
+        parse_file(input, d)
+
+    with (
         open("../../thirdparty/s2n-bignum/x86/mlkem/mlkem_reduce.S") as input,
         open("../../graviola/src/low/x86_64/mlkem_reduce.rs", "w") as output,
     ):
@@ -280,6 +297,23 @@ if __name__ == "__main__":
                 ("inout", "bt.as_ptr() => _"),
             ],
             rust_decl="fn mlkem_basemul_k3(r: &mut [i16; 256], a: &[i16; 768], b: &[i16; 768], bt: &[i16; 384])",
+        )
+        parse_file(input, d)
+
+    with (
+        open("../../thirdparty/s2n-bignum/arm/mlkem/mlkem_basemul_k4.S") as input,
+        open("../../graviola/src/low/aarch64/mlkem_basemul_k4.rs", "w") as output,
+    ):
+        d = RustDriver(output, Architecture_aarch64)
+        d.emit_rust_function(
+            "mlkem_basemul_k4",
+            parameter_map=[
+                ("inout", "r.as_mut_ptr() => _"),
+                ("inout", "a.as_ptr() => _"),
+                ("inout", "b.as_ptr() => _"),
+                ("inout", "bt.as_ptr() => _"),
+            ],
+            rust_decl="fn mlkem_basemul_k4(r: &mut [i16; 256], a: &[i16; 1024], b: &[i16; 1024], bt: &[i16; 512])",
         )
         parse_file(input, d)
 

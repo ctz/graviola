@@ -121,6 +121,7 @@ cfg_if::cfg_if! {
             mlkem_rej_uniform_vartime
         };
         pub(crate) use x86_64::mlkem_basemul_k3::mlkem_basemul_k3;
+        pub(crate) use x86_64::mlkem_basemul_k4::mlkem_basemul_k4;
         pub(crate) use x86_64::mlkem_reduce::mlkem_reduce;
         pub(crate) use x86_64::mlkem_frombytes::mlkem_frombytes;
         pub(crate) use x86_64::mlkem_tobytes::mlkem_tobytes;
@@ -207,6 +208,7 @@ cfg_if::cfg_if! {
             mlkem_rej_uniform_vartime,
         };
         pub(crate) use aarch64::mlkem_basemul_k3::mlkem_basemul_k3;
+        pub(crate) use aarch64::mlkem_basemul_k4::mlkem_basemul_k4;
         pub(crate) use aarch64::mlkem_reduce::mlkem_reduce;
         pub(crate) use aarch64::mlkem_tobytes::mlkem_tobytes;
         pub(crate) use aarch64::mlkem_tomont::mlkem_tomont;
