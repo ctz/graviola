@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
 
 //! ML-KEM's `SampleNTT()`, shared between parameter sets.
+//!
+//! This samples the polynomials of A^ eight at a time.  Which polynomials
+//! those are, and in what order, depends on the module rank `k`: that
+//! schedule lives with each parameter set.
 
 use super::{N, Q};
 use crate::{low, mid::sha3};

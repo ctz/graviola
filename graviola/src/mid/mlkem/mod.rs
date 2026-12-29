@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
 
 //! Parts of ML-KEM that are shared between parameter sets.
+//!
+//! This is the polynomial arithmetic, encoding and sampling which does not
+//! depend on the module rank `k`, nor on the ciphertext compression widths
+//! `du` and `dv`.
+//!
+//! Everything that does depend on those lives with its parameter set:
+//! see [`mlkem768`](super::mlkem768).
 
 use core::fmt;
 use core::marker::PhantomData;
