@@ -6,7 +6,7 @@ use rustls::ffdhe_groups::FfdheGroup;
 mod hybrid;
 mod mlkem;
 
-/// All key exchange algorithms, in order of preference.
+/// The key exchange algorithms that are enabled by default, in order of preference.
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
     X25519MLKEM768,
     &P384 as &dyn SupportedKxGroup,
@@ -189,6 +189,22 @@ pub static X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
     },
     name: rustls::NamedGroup::X25519MLKEM768,
 };
+
+/// Hybrid key exchange using P-384 and ML-KEM-1024.
+pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &hybrid::Hybrid {
+    classical: &P384,
+    post_quantum: &mlkem::MlKem1024,
+    layout: hybrid::Layout {
+        classical_share_len: 97,
+        post_quantum_first: false,
+        post_quantum_client_share_len: mlkem::MlKem1024::ENCAPS_LEN,
+        post_quantum_server_share_len: mlkem::MlKem1024::CIPHERTEXT_LEN,
+    },
+    name: rustls::NamedGroup::secp384r1MLKEM1024,
+};
+
+/// Key exchange using ML-KEM-1024.
+pub static MLKEM1024: &dyn SupportedKxGroup = &mlkem::MlKem1024;
 
 #[cfg(test)]
 mod tests {
