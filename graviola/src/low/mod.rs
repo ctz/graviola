@@ -126,7 +126,7 @@ cfg_if::cfg_if! {
         pub(crate) use x86_64::mlkem_tobytes::mlkem_tobytes;
         pub(crate) use x86_64::mlkem_tomont::mlkem_tomont;
         pub(crate) use x86_64::mlkem_unpack::mlkem_unpack;
-        pub(crate) use x86_64::mlkem_sample_poly_ntt_8x::mlkem768_sample_poly_ntt_8x;
+        pub(crate) use x86_64::mlkem_sample_poly_ntt_8x::mlkem_sample_poly_ntt_8x;
 
         pub(crate) use x86_64::p256_montjadd::p256_montjadd;
         pub(crate) use x86_64::p256_montjdouble::p256_montjdouble;
@@ -226,7 +226,7 @@ cfg_if::cfg_if! {
         pub(crate) use aarch64::chacha20;
         pub(crate) use generic::sha512::sha512_compress_blocks;
         pub(crate) use generic::mlkem::{mlkem_frombytes, mlkem_unpack};
-        pub(crate) use generic::mlkem_sample_poly_ntt_8x::mlkem768_sample_poly_ntt_8x;
+        pub(crate) use generic::mlkem_sample_poly_ntt_8x::mlkem_sample_poly_ntt_8x;
     } else {
         pub(in crate::low) use generic::ct_compare::ct_compare_bytes;
         pub(crate) use generic::sha256::sha256_compress_blocks;

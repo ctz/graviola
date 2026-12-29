@@ -126,7 +126,7 @@ fn sample_poly_ntt_8x(rho: &[u8; 32], inputs: &[[u8; 2]; 8], outputs: &mut [i16;
         buf_ij
     });
 
-    low::mlkem768_sample_poly_ntt_8x(
+    low::mlkem_sample_poly_ntt_8x(
         &inputs,
         outputs,
         sample_poly_ntt_8x_fallback,
