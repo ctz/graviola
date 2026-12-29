@@ -7,7 +7,7 @@ use graviola::aead::{AesGcm, ChaCha20Poly1305, XChaCha20Poly1305};
 use graviola::hashing::hmac::Hmac;
 use graviola::hashing::{Sha256, Sha384, Sha512};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-use graviola::key_agreement::{mlkem768, p256, p384, x25519};
+use graviola::key_agreement::{mlkem768, mlkem1024, p256, p384, x25519};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use graviola::signing::{ecdsa, eddsa, rsa};
 use serde::Deserialize;
@@ -843,120 +843,166 @@ fn test_xchacha20poly1305() {
     }
 }
 
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[test]
-fn test_mlkem768_keygen() {
-    let data_file =
-        File::open("../thirdparty/wycheproof/testvectors_v1/mlkem_768_keygen_seed_test.json")
+/// Tests one ML-KEM parameter set against its three Wycheproof files.
+macro_rules! mlkem_tests {
+    (
+        $module:ident,
+        $file_prefix:literal,
+        ek_len = $ek_len:literal,
+        c_len = $c_len:literal,
+        $keygen_test:ident,
+        $encaps_test:ident,
+        $kem_test:ident $(,)?
+    ) => {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        #[test]
+        fn $keygen_test() {
+            let data_file = File::open(concat!(
+                "../thirdparty/wycheproof/testvectors_v1/",
+                $file_prefix,
+                "_keygen_seed_test.json"
+            ))
             .expect("failed to open data file");
 
-    let reader = BufReader::new(data_file);
-    let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
-    let mut summary = Summary::new();
+            let reader = BufReader::new(data_file);
+            let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
+            let mut summary = Summary::new();
 
-    for group in tests.groups {
-        summary.group(&group);
+            for group in tests.groups {
+                summary.group(&group);
 
-        for test in group.tests {
-            summary.start(&test);
+                for test in group.tests {
+                    summary.start(&test);
 
-            let decap = mlkem768::DecapKey::keygen_internal(&test.seed.try_into().unwrap());
-            if test.result == ExpectedResult::Valid {
-                assert_eq!(decap.as_bytes().as_slice(), &test.dk);
-                assert_eq!(decap.encapsulation_key().as_bytes().as_slice(), &test.ek);
+                    let decap = $module::DecapKey::keygen_internal(&test.seed.try_into().unwrap());
+                    if test.result == ExpectedResult::Valid {
+                        assert_eq!(decap.as_bytes().as_slice(), &test.dk);
+                        assert_eq!(decap.encapsulation_key().as_bytes().as_slice(), &test.ek);
+                    }
+                }
             }
         }
-    }
-}
 
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[test]
-fn test_mlkem768_encaps() {
-    let data_file =
-        File::open("../thirdparty/wycheproof/testvectors_v1/mlkem_768_encaps_test.json")
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        #[test]
+        fn $encaps_test() {
+            let data_file = File::open(concat!(
+                "../thirdparty/wycheproof/testvectors_v1/",
+                $file_prefix,
+                "_encaps_test.json"
+            ))
             .expect("failed to open data file");
 
-    let reader = BufReader::new(data_file);
-    let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
-    let mut summary = Summary::new();
+            let reader = BufReader::new(data_file);
+            let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
+            let mut summary = Summary::new();
 
-    for group in tests.groups {
-        summary.group(&group);
+            for group in tests.groups {
+                summary.group(&group);
 
-        for test in group.tests {
-            summary.start(&test);
+                for test in group.tests {
+                    summary.start(&test);
 
-            let Ok(encap_array) = test.ek.try_into() else {
-                summary.skipped("ek wrong size");
-                continue;
-            };
+                    let Ok(encap_array) = test.ek.try_into() else {
+                        summary.skipped("ek wrong size");
+                        continue;
+                    };
 
-            let Ok(m_array) = test.m.try_into() else {
-                summary.skipped("m wrong size");
-                continue;
-            };
+                    let Ok(m_array) = test.m.try_into() else {
+                        summary.skipped("m wrong size");
+                        continue;
+                    };
 
-            let r = mlkem768::EncapKey::from_bytes(&encap_array)
-                .map(|encap| encap.encaps_internal(mlkem768::Message(m_array)));
+                    let r = $module::EncapKey::from_bytes(&encap_array)
+                        .map(|encap| encap.encaps_internal($module::Message(m_array)));
 
-            match (test.result, r) {
-                (ExpectedResult::Valid, Ok((shared_secret, ciphertext))) => {
-                    assert_eq!(&shared_secret.as_ref(), &test.key.as_slice());
-                    assert_eq!(&ciphertext.as_ref(), &test.c.as_slice());
+                    match (test.result, r) {
+                        (ExpectedResult::Valid, Ok((shared_secret, ciphertext))) => {
+                            assert_eq!(&shared_secret.as_ref(), &test.key.as_slice());
+                            assert_eq!(&ciphertext.as_ref(), &test.c.as_slice());
+                        }
+                        // Each invalid key has a coefficient that is not less than `q`,
+                        // so it must fail the modulus check.
+                        (ExpectedResult::Invalid, Err(_)) => {}
+                        (expect, r) => panic!("unexpected: expected={expect:?} - ok={}", r.is_ok()),
+                    }
                 }
-                // Each invalid key has a coefficient that is not less than `q`,
-                // so it must fail the modulus check.
-                (ExpectedResult::Invalid, Err(_)) => {}
-                (expect, r) => panic!("unexpected: expected={expect:?} - ok={}", r.is_ok()),
             }
         }
-    }
-}
 
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[test]
-fn test_mlkem768() {
-    let data_file = File::open("../thirdparty/wycheproof/testvectors_v1/mlkem_768_test.json")
-        .expect("failed to open data file");
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        #[test]
+        fn $kem_test() {
+            let data_file = File::open(concat!(
+                "../thirdparty/wycheproof/testvectors_v1/",
+                $file_prefix,
+                "_test.json"
+            ))
+            .expect("failed to open data file");
 
-    let reader = BufReader::new(data_file);
-    let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
-    let mut summary = Summary::new();
+            let reader = BufReader::new(data_file);
+            let tests: TestFile = serde_json::from_reader(reader).expect("invalid test JSON");
+            let mut summary = Summary::new();
 
-    for group in tests.groups {
-        summary.group(&group);
+            for group in tests.groups {
+                summary.group(&group);
 
-        for test in group.tests {
-            summary.start(&test);
+                for test in group.tests {
+                    summary.start(&test);
 
-            let Ok(seed_array) = test.seed.try_into() else {
-                summary.skipped("seed wrong size");
-                continue;
-            };
+                    let Ok(seed_array) = test.seed.try_into() else {
+                        summary.skipped("seed wrong size");
+                        continue;
+                    };
 
-            let Ok(c_array): Result<[u8; 1088], _> = test.c.try_into() else {
-                summary.skipped("ciphertext wrong size");
-                continue;
-            };
+                    let Ok(c_array): Result<[u8; $c_len], _> = test.c.try_into() else {
+                        summary.skipped("ciphertext wrong size");
+                        continue;
+                    };
 
-            let Ok(ek_array): Result<[u8; 1184], _> = test.ek.as_slice().try_into() else {
-                summary.skipped("ek wrong size");
-                continue;
-            };
+                    let Ok(ek_array): Result<[u8; $ek_len], _> = test.ek.as_slice().try_into()
+                    else {
+                        summary.skipped("ek wrong size");
+                        continue;
+                    };
 
-            let decap = mlkem768::DecapKey::keygen_internal(&seed_array);
-            let encap = mlkem768::EncapKey::from_bytes(&ek_array);
-            let shared_secret = decap.decaps(&mlkem768::Ciphertext::from(c_array));
+                    let decap = $module::DecapKey::keygen_internal(&seed_array);
+                    let encap = $module::EncapKey::from_bytes(&ek_array);
+                    let shared_secret = decap.decaps(&$module::Ciphertext::from(c_array));
 
-            match (test.result, encap) {
-                (ExpectedResult::Valid, Ok(encap)) => {
-                    assert_eq!(&shared_secret.as_ref(), &test.key.as_slice());
-                    assert_eq!(encap.as_bytes().as_slice(), &test.ek);
+                    match (test.result, encap) {
+                        (ExpectedResult::Valid, Ok(encap)) => {
+                            assert_eq!(&shared_secret.as_ref(), &test.key.as_slice());
+                            assert_eq!(encap.as_bytes().as_slice(), &test.ek);
+                        }
+                        (ExpectedResult::Invalid, Err(_)) => {}
+
+                        (expect, err) => {
+                            panic!("unexpected: expected={expect:?} - err={:?}", err.err())
+                        }
+                    };
                 }
-                (ExpectedResult::Invalid, Err(_)) => {}
-
-                (expect, err) => panic!("unexpected: expected={expect:?} - err={:?}", err.err()),
-            };
+            }
         }
-    }
+    };
 }
+
+mlkem_tests!(
+    mlkem768,
+    "mlkem_768",
+    ek_len = 1184,
+    c_len = 1088,
+    test_mlkem768_keygen,
+    test_mlkem768_encaps,
+    test_mlkem768,
+);
+
+mlkem_tests!(
+    mlkem1024,
+    "mlkem_1024",
+    ek_len = 1568,
+    c_len = 1568,
+    test_mlkem1024_keygen,
+    test_mlkem1024_encaps,
+    test_mlkem1024,
+);
