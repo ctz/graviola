@@ -904,14 +904,10 @@ fn test_mlkem768_encaps() {
                     assert_eq!(&shared_secret.as_ref(), &test.key.as_slice());
                     assert_eq!(&ciphertext.as_ref(), &test.c.as_slice());
                 }
-                (ExpectedResult::Invalid, Ok((shared_secret, ciphertext))) => {
-                    assert!(
-                        shared_secret.as_ref() != test.key.as_slice()
-                            || ciphertext.as_ref() != test.c.as_slice()
-                    );
-                }
+                // Each invalid key has a coefficient that is not less than `q`,
+                // so it must fail the modulus check.
                 (ExpectedResult::Invalid, Err(_)) => {}
-                (_, _) => panic!(),
+                (expect, r) => panic!("unexpected: expected={expect:?} - ok={}", r.is_ok()),
             }
         }
     }
