@@ -228,7 +228,13 @@ impl VerifyingKey {
         let m_bytes = &mut m_bytes[..self.0.modulus_len_bytes()];
         to_octets(&m, m_bytes).map_err(|_| Error::BadSignature)?;
 
-        pkcs1::verify_pss_sig::<H>(m_bytes, hash.as_ref())
+        let em_bits = self.0.modulus_len_bits() - 1;
+        let (excess, em) = m_bytes.split_at_mut(m_bytes.len() - em_bits.div_ceil(8));
+        if excess.iter().any(|b| *b != 0x00) {
+            return Err(Error::BadSignature);
+        }
+
+        pkcs1::verify_pss_sig::<H>(em, em_bits, hash.as_ref())
     }
 }
 
@@ -546,7 +552,9 @@ impl SigningKey {
         let mut m = [0u8; rsa_pub::MAX_PUBLIC_MODULUS_BYTES];
         let m = &mut m[..self.0.modulus_len_bytes()];
 
-        pkcs1::encode_pss_sig::<H>(m, &mut SystemRandom, hash.as_ref())?;
+        let em_bits = self.0.modulus_len_bits() - 1;
+        let (_, em) = m.split_at_mut(m.len() - em_bits.div_ceil(8));
+        pkcs1::encode_pss_sig::<H>(em, em_bits, &mut SystemRandom, hash.as_ref())?;
         let m = PosInt::from_bytes(m)?;
         let c = self.0.private_op(&m).map_err(|_| Error::BadSignature)?;
         to_octets(&c, &mut signature[..self.0.modulus_len_bytes()])
@@ -570,6 +578,7 @@ fn to_octets<'a, const N: usize>(value: &PosInt<N>, out: &'a mut [u8]) -> Result
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
+    use crate::mid::rng::SliceRandomSource;
 
     fn check_all_algs(buf: &mut [u8], private: &SigningKey, public: &VerifyingKey) {
         let sig = private.sign_pkcs1_sha256(buf, b"hello").unwrap();
@@ -642,6 +651,127 @@ mod tests {
             let sig = private_key.sign_pkcs1_sha256(&mut buf, b"hello").unwrap();
             assert_eq!(sig.len(), private_key.modulus_len_bytes());
             public_key.verify_pkcs1_sha256(sig, b"hello").unwrap();
+        }
+    }
+
+    fn odd_length_pss_signatures() -> [(&'static [u8], &'static [u8], &'static [u8]); 6] {
+        [
+            (
+                include_bytes!("rsa/rsa2041.der"),
+                include_bytes!("rsa/rsa2041-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2041-pss-sha512.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2047.der"),
+                include_bytes!("rsa/rsa2047-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2047-pss-sha512.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2049.der"),
+                include_bytes!("rsa/rsa2049-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2049-pss-sha512.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2056.der"),
+                include_bytes!("rsa/rsa2056-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2056-pss-sha512.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2111.der"),
+                include_bytes!("rsa/rsa2111-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2111-pss-sha512.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2113.der"),
+                include_bytes!("rsa/rsa2113-pss-sha256.sig"),
+                include_bytes!("rsa/rsa2113-pss-sha512.sig"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn pss_verify_with_any_modulus_length() {
+        for (key, sha256, sha512) in odd_length_pss_signatures() {
+            let public_key = SigningKey::from_pkcs1_der(key).unwrap().public_key();
+            public_key.verify_pss_sha256(sha256, b"hello").unwrap();
+            public_key.verify_pss_sha512(sha512, b"hello").unwrap();
+        }
+    }
+
+    #[test]
+    fn pss_sign_verify_with_any_modulus_length() {
+        let mut buf = [0u8; 512];
+        for (key, _, _) in odd_length_pss_signatures() {
+            let private_key = SigningKey::from_pkcs1_der(key).unwrap();
+            let public_key = private_key.public_key();
+
+            let sig = private_key.sign_pss_sha256(&mut buf, b"hello").unwrap();
+            assert_eq!(sig.len(), private_key.modulus_len_bytes());
+            public_key.verify_pss_sha256(sig, b"hello").unwrap();
+
+            let sig = private_key.sign_pss_sha384(&mut buf, b"hello").unwrap();
+            public_key.verify_pss_sha384(sig, b"hello").unwrap();
+
+            let sig = private_key.sign_pss_sha512(&mut buf, b"hello").unwrap();
+            public_key.verify_pss_sha512(sig, b"hello").unwrap();
+        }
+    }
+
+    fn sign_encoded_message(private_key: &SigningKey, m: &[u8]) -> Option<Vec<u8>> {
+        let m = PosInt::from_bytes(m).ok()?;
+        let c = private_key.0.private_op(&m).ok()?;
+        let mut sig = vec![0u8; private_key.modulus_len_bytes()];
+        to_octets(&c, &mut sig).ok()?;
+        Some(sig)
+    }
+
+    #[test]
+    fn pss_refuses_nonzero_bits_above_em_bits() {
+        let hash = hash::Sha256::hash(b"hello");
+        for key in [
+            &include_bytes!("rsa/rsa2047.der")[..],
+            &include_bytes!("rsa/rsa2049.der")[..],
+            &include_bytes!("rsa/rsa2111.der")[..],
+            &include_bytes!("rsa/rsa2113.der")[..],
+        ] {
+            let private_key = SigningKey::from_pkcs1_der(key).unwrap();
+            let public_key = private_key.public_key();
+            let k = private_key.modulus_len_bytes();
+            let em_bits = private_key.0.modulus_len_bits() - 1;
+            let em_len = em_bits.div_ceil(8);
+
+            let mut refused = false;
+            for seed in 0u8..=255 {
+                let mut m = [0u8; 512];
+                let m = &mut m[..k];
+                pkcs1::encode_pss_sig::<hash::Sha256>(
+                    &mut m[k - em_len..],
+                    em_bits,
+                    &mut SliceRandomSource(&[seed; 32]),
+                    hash.as_ref(),
+                )
+                .unwrap();
+                let Some(sig) = sign_encoded_message(&private_key, m) else {
+                    continue;
+                };
+                public_key.verify_pss_sha256(&sig, b"hello").unwrap();
+
+                if k > em_len {
+                    m[0] = 0x01;
+                } else {
+                    m[0] |= 0x80 >> (8 * em_len - em_bits - 1);
+                }
+                let Some(sig) = sign_encoded_message(&private_key, m) else {
+                    continue;
+                };
+                assert_eq!(
+                    public_key.verify_pss_sha256(&sig, b"hello"),
+                    Err(Error::BadSignature)
+                );
+                refused = true;
+                break;
+            }
+            assert!(refused);
         }
     }
 
