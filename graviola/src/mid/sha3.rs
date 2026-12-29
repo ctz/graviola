@@ -146,6 +146,15 @@ impl Shake256 {
         }
     }
 
+    /// Compute eight SHAKE256 outputs in one go.
+    ///
+    /// Each item of `inputs` has the same requirements as for [`Self::one_shot_sextet`].
+    pub(crate) fn one_shot_octet(inputs: &[[u8; 40]; 8], outputs: &mut [[u8; 128]; 8]) {
+        debug_assert!(inputs.iter().all(|inp| inp[33] == SHAKE_PAD_BYTE));
+
+        sha3_shake256_8x_one_block(&inputs.each_ref(), outputs, None, Self::one_shot_fallback);
+    }
+
     /// Compute seven SHAKE256 outputs in one go, optionally progressing an eighth.
     ///
     /// Each item of `inputs` has the same requirements as for [`Self::one_shot_sextet`].
@@ -741,6 +750,25 @@ mod tests {
         let mut expect = [0u8; SHAKE_128_R_BYTES * 3];
         Shake128::new(&[b"spare"]).read(&mut expect);
         assert_eq!(spare_out.as_flattened(), &expect[..]);
+    }
+
+    #[test]
+    fn one_shot_octet_matches_single() {
+        let mut inputs = [[0u8; 40]; 8];
+        for (n, inp) in inputs.iter_mut().enumerate() {
+            inp[..32].copy_from_slice(SEED);
+            inp[32] = n as u8;
+            inp[33] = SHAKE_PAD_BYTE;
+        }
+
+        let mut batched = [[0u8; 128]; 8];
+        Shake256::one_shot_octet(&inputs, &mut batched);
+
+        for (n, inp) in inputs.iter().enumerate() {
+            let mut single = [0u8; 128];
+            Shake256::new(&[&inp[..33]]).read(&mut single);
+            assert_eq!(batched[n], single);
+        }
     }
 
     #[test]
