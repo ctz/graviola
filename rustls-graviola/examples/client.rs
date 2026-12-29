@@ -4,6 +4,7 @@
 //! Second parameter is an optional path to CA store.
 
 use std::str::FromStr;
+use std::sync::Arc;
 use std::{env, io};
 
 use http::Uri;
@@ -37,10 +38,7 @@ fn error(err: String) -> io::Error {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[tokio::main]
 async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
-    // Set a process wide default crypto provider.
-    rustls_graviola::default_provider()
-        .install_default()
-        .unwrap();
+    let provider = Arc::new(rustls_graviola::default_provider());
     env_logger::init();
 
     // First parameter is target URL (mandatory).
@@ -60,12 +58,14 @@ async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
             let mut roots = RootCertStore::empty();
             roots.add_parsable_certificates(certs);
             // TLS client config using the custom CA store for lookups
-            rustls::ClientConfig::builder()
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth()
         }
         // Default TLS client config with native roots
-        None => rustls::ClientConfig::builder()
+        None => rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .with_native_roots()?
             .with_no_client_auth(),
     };

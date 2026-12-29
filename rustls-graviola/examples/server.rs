@@ -43,10 +43,7 @@ fn error(err: String) -> io::Error {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[tokio::main]
 async fn run_server() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Set a process wide default crypto provider.
-    rustls_graviola::default_provider()
-        .install_default()
-        .unwrap();
+    let provider = Arc::new(rustls_graviola::default_provider());
 
     // First parameter is port number (optional, defaults to 1337)
     let mut args = env::args();
@@ -71,7 +68,8 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let incoming = TcpListener::bind(&addr).await?;
 
     // Build TLS configuration.
-    let mut server_config = ServerConfig::builder()
+    let mut server_config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| error(e.to_string()))?;
