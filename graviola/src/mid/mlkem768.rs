@@ -205,7 +205,7 @@ impl DecapKey {
         s_hat.reduce_in_place();
         let decap = s_hat.to_bytes();
 
-        (encap, a_hat.transpose(), decap)
+        (encap, a_hat.transpose::<K>(), decap)
     }
 
     /// This is Algorithm 15: K-PKE.Decrypt(dk_PKE, c)
@@ -220,7 +220,7 @@ impl DecapKey {
         let v_prime = Coeffs::decompress_from_bytes_dv_4(c_2.try_into().unwrap());
 
         // 5. s^ <- ByteDecode_12(dk_PKE)
-        let s_hat = Coeffs::from_bytes(&self.dk_pke);
+        let s_hat = Coeffs::<{ K * N }, Ntt>::from_bytes(&self.dk_pke);
 
         // 6. w <- v' - NTT-1(transpose(s^) * NTT(u'))
         let w = v_prime.sub(&s_hat.mul_and_inverse_ntt(&u_prime.ntt()));
@@ -257,7 +257,7 @@ impl EncapKey {
         //   test <- ByteEncode_12(ByteDecode_12(ek[0 ∶ 384k]))
         //
         // If test != ek[0 ∶ 384k], then input checking failed.
-        if t_hat != Coeffs::from_bytes(&t_hat).to_bytes() {
+        if t_hat != Coeffs::<{ K * N }, Ntt>::from_bytes(&t_hat).to_bytes() {
             return Err(Error::OutOfRange);
         }
 
@@ -326,7 +326,7 @@ impl EncapKey {
         j_spare: Option<(sha3::Shake256Sponge, &[u8; sha3::SHAKE_256_R_BYTES])>,
     ) -> (Ciphertext, Option<sha3::Shake256Sponge>) {
         // 2. t^ <- ByteDecode12(ekPKE[0 ∶ 384k])
-        let t_hat = Coeffs::from_bytes(&self.t_hat);
+        let t_hat = Coeffs::<{ K * N }, Ntt>::from_bytes(&self.t_hat);
 
         // 3. 𝜌 <- ekPKE[384k ∶ 384k + 32]
         //  - only required for a_hat expansion
@@ -441,6 +441,8 @@ impl<const C: usize, D: Domain> Coeffs<C, D> {
 
     /// Reduce coefficients into [0, Q)
     fn reduce_in_place(&mut self) {
+        const { assert!(C.is_multiple_of(N)) };
+
         for k in self.0.as_chunks_mut().0 {
             low::mlkem_reduce(k);
         }
@@ -491,24 +493,6 @@ impl Coeffs<{ K * K * N }, Ntt> {
         r
     }
 
-    fn reorder(&mut self) {
-        for ch in self.0.as_chunks_mut().0 {
-            low::mlkem_unpack(ch);
-        }
-    }
-
-    fn transpose(mut self) -> Self {
-        let (chunks, _) = self.0.as_chunks_mut::<N>();
-
-        for i in 0..K {
-            for j in (i + 1)..K {
-                chunks.swap(i * K + j, j * K + i);
-            }
-        }
-
-        self
-    }
-
     fn mul_and_inverse_ntt(&self, y: &Coeffs<{ K * N }, Ntt>) -> Coeffs<{ K * N }, Normal> {
         let mut r = Coeffs::<_, Ntt>::zero();
 
@@ -536,9 +520,48 @@ impl Coeffs<{ K * K * N }, Ntt> {
 }
 
 impl Coeffs<{ K * N }, Ntt> {
-    /// This is `ByteDecode_12(bytes)`.
-    fn from_bytes(bytes: &[u8; 1152]) -> Self {
+    /// This is `NTT-1(self * s)`
+    fn mul_and_inverse_ntt(&self, s: &Coeffs<{ K * N }, Ntt>) -> Coeffs<{ N }, Normal> {
         let mut r = Coeffs::zero();
+
+        let s_precomp = s.mul_cache();
+
+        low::mlkem_basemul_k3(&mut r.0, &self.0, &s.0, &s_precomp.0);
+        // nb. no need for a tomont here, as `inverse_ntt` incorporates that
+
+        r.inverse_ntt()
+    }
+}
+
+impl<const C: usize> Coeffs<C, Ntt> {
+    fn reorder(&mut self) {
+        const { assert!(C.is_multiple_of(N)) };
+
+        for ch in self.0.as_chunks_mut().0 {
+            low::mlkem_unpack(ch);
+        }
+    }
+
+    /// Transpose a `K` by `K` matrix of polynomials.
+    fn transpose<const K: usize>(mut self) -> Self {
+        const { assert!(C == K * K * N) };
+
+        let (chunks, _) = self.0.as_chunks_mut::<N>();
+
+        for i in 0..K {
+            for j in (i + 1)..K {
+                chunks.swap(i * K + j, j * K + i);
+            }
+        }
+
+        self
+    }
+
+    /// This is `ByteDecode_12(bytes)`, for each polynomial.
+    fn from_bytes<const B: usize>(bytes: &[u8; B]) -> Self {
+        const { assert!(C.is_multiple_of(N) && B * 2 == C * 3) };
+
+        let mut r = Self::zero();
 
         let (r_chunks, _) = r.0.as_chunks_mut();
         let (b_chunks, _) = bytes.as_chunks();
@@ -551,9 +574,11 @@ impl Coeffs<{ K * N }, Ntt> {
         r
     }
 
-    /// This is `ByteEncode_12(self)`
-    fn to_bytes(&self) -> [u8; 1152] {
-        let mut r = [0u8; 1152];
+    /// This is `ByteEncode_12(self)`, for each polynomial.
+    fn to_bytes<const B: usize>(&self) -> [u8; B] {
+        const { assert!(C.is_multiple_of(N) && B * 2 == C * 3) };
+
+        let mut r = [0u8; B];
 
         let (c_chunks, _) = self.0.as_chunks();
         let (r_chunks, _) = r.as_chunks_mut();
@@ -565,34 +590,24 @@ impl Coeffs<{ K * N }, Ntt> {
         r
     }
 
-    /// This is `NTT-1(self * s)`
-    fn mul_and_inverse_ntt(&self, s: &Coeffs<{ K * N }, Ntt>) -> Coeffs<{ N }, Normal> {
-        let mut r = Coeffs::zero();
+    fn mul_cache<const M: usize>(&self) -> Coeffs<M, MulCache> {
+        const { assert!(C.is_multiple_of(N) && M * 2 == C) };
 
-        let s_precomp = s.mul_cache();
-
-        low::mlkem_basemul_k3(&mut r.0, &self.0, &s.0, &s_precomp.0);
-        // nb. no need for a tomont here, as `inverse_ntt` incorporates that
-
-        r.inverse_ntt()
-    }
-
-    fn mul_cache(&self) -> Coeffs<{ K * 128 }, MulCache> {
         let mut r = Coeffs::zero();
 
         let (m, _) = self.0.as_chunks();
         let (rr, _) = r.0.as_chunks_mut();
 
-        low::mlkem_mulcache_compute(&mut rr[0], &m[0]);
-        low::mlkem_mulcache_compute(&mut rr[1], &m[1]);
-        low::mlkem_mulcache_compute(&mut rr[2], &m[2]);
+        for (rr, m) in rr.iter_mut().zip(m.iter()) {
+            low::mlkem_mulcache_compute(rr, m);
+        }
 
         r
     }
-}
 
-impl<const C: usize> Coeffs<C, Ntt> {
     fn inverse_ntt(mut self) -> Coeffs<C, Normal> {
+        const { assert!(C.is_multiple_of(N)) };
+
         for ch in self.0.as_chunks_mut().0 {
             low::mlkem_intt(ch);
         }
@@ -759,14 +774,6 @@ impl Coeffs<{ K * N }, Normal> {
         (a, b, c, j)
     }
 
-    /// K-wise NTT
-    fn ntt(mut self) -> Coeffs<{ K * N }, Ntt> {
-        for ch in self.0.as_chunks_mut().0 {
-            low::mlkem_ntt(ch);
-        }
-        Coeffs(self.0, PhantomData)
-    }
-
     /// This is `ByteEncode_10(Compress_10(u))`
     ///
     /// Each group of four coefficients becomes five bytes,
@@ -871,6 +878,16 @@ impl Coeffs<N, Normal> {
 }
 
 impl<const C: usize> Coeffs<C, Normal> {
+    /// NTT of each polynomial
+    fn ntt(mut self) -> Coeffs<C, Ntt> {
+        const { assert!(C.is_multiple_of(N)) };
+
+        for ch in self.0.as_chunks_mut().0 {
+            low::mlkem_ntt(ch);
+        }
+        Coeffs(self.0, PhantomData)
+    }
+
     /// Simple addition
     fn add(mut self, term: &Self) -> Self {
         for (ss, tt) in self.0.iter_mut().zip(term.0.iter()) {
