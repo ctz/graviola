@@ -9,6 +9,7 @@ full_platform! {
     pub(super) mod aes_gcm;
     pub(super) mod chacha20poly1305;
     pub(super) mod ed25519;
+    pub(super) mod mlkem;
     pub mod mlkem768;
     pub(super) mod p256;
     pub(super) mod p384;
