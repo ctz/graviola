@@ -253,6 +253,9 @@ enum OtherProvider {
 impl OtherProvider {
     fn into_provider(self) -> Arc<CryptoProvider> {
         match self {
+            // *ring* has no post-quantum key exchange, but it is still a peer
+            // that is worth interoperating with.
+            #[expect(deprecated)]
             Self::BaselineRing => ring::default_provider().into(),
             Self::BaselineAwsLcRs => aws_lc_rs::default_provider().into(),
             Self::SelfTest => rustls_graviola::default_provider().into(),
