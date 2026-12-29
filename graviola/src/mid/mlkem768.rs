@@ -389,10 +389,10 @@ impl Drop for Message {
 }
 
 /// K-PKE randomness input.
-struct KpkeRandomness([u8; 32]);
+pub(super) struct KpkeRandomness(pub(super) [u8; 32]);
 
 /// An ML-KEM shared secret.
-pub struct SharedSecret([u8; 32]);
+pub struct SharedSecret(pub(super) [u8; 32]);
 
 impl AsRef<[u8; 32]> for SharedSecret {
     fn as_ref(&self) -> &[u8; 32] {
@@ -413,34 +413,37 @@ impl Drop for SharedSecret {
 }
 
 /// Tracks what the values in a `Coeffs` mean.
-trait Domain: Clone {}
+pub(super) trait Domain: Clone {}
 
 /// Coefficients in normal domain.
 #[derive(Clone)]
-struct Normal;
+pub(super) struct Normal;
 impl Domain for Normal {}
 
 /// Coefficients in NTT domain.
 #[derive(Clone)]
-struct Ntt;
+pub(super) struct Ntt;
 impl Domain for Ntt {}
 
 /// Multiplication cache values.
 #[derive(Clone)]
-struct MulCache;
+pub(super) struct MulCache;
 impl Domain for MulCache {}
 
 #[derive(Clone, Debug)]
 #[repr(align(32))]
-struct Coeffs<const C: usize, D: Domain>([i16; C], PhantomData<D>);
+pub(super) struct Coeffs<const C: usize, D: Domain>(
+    pub(super) [i16; C],
+    pub(super) PhantomData<D>,
+);
 
 impl<const C: usize, D: Domain> Coeffs<C, D> {
-    const fn zero() -> Self {
+    pub(super) const fn zero() -> Self {
         Self([0; C], PhantomData)
     }
 
     /// Reduce coefficients into [0, Q)
-    fn reduce_in_place(&mut self) {
+    pub(super) fn reduce_in_place(&mut self) {
         const { assert!(C.is_multiple_of(N)) };
 
         for k in self.0.as_chunks_mut().0 {
@@ -534,7 +537,7 @@ impl Coeffs<{ K * N }, Ntt> {
 }
 
 impl<const C: usize> Coeffs<C, Ntt> {
-    fn reorder(&mut self) {
+    pub(super) fn reorder(&mut self) {
         const { assert!(C.is_multiple_of(N)) };
 
         for ch in self.0.as_chunks_mut().0 {
@@ -543,7 +546,7 @@ impl<const C: usize> Coeffs<C, Ntt> {
     }
 
     /// Transpose a `K` by `K` matrix of polynomials.
-    fn transpose<const K: usize>(mut self) -> Self {
+    pub(super) fn transpose<const K: usize>(mut self) -> Self {
         const { assert!(C == K * K * N) };
 
         let (chunks, _) = self.0.as_chunks_mut::<N>();
@@ -558,7 +561,7 @@ impl<const C: usize> Coeffs<C, Ntt> {
     }
 
     /// This is `ByteDecode_12(bytes)`, for each polynomial.
-    fn from_bytes<const B: usize>(bytes: &[u8; B]) -> Self {
+    pub(super) fn from_bytes<const B: usize>(bytes: &[u8; B]) -> Self {
         const { assert!(C.is_multiple_of(N) && B * 2 == C * 3) };
 
         let mut r = Self::zero();
@@ -575,7 +578,7 @@ impl<const C: usize> Coeffs<C, Ntt> {
     }
 
     /// This is `ByteEncode_12(self)`, for each polynomial.
-    fn to_bytes<const B: usize>(&self) -> [u8; B] {
+    pub(super) fn to_bytes<const B: usize>(&self) -> [u8; B] {
         const { assert!(C.is_multiple_of(N) && B * 2 == C * 3) };
 
         let mut r = [0u8; B];
@@ -590,7 +593,7 @@ impl<const C: usize> Coeffs<C, Ntt> {
         r
     }
 
-    fn mul_cache<const M: usize>(&self) -> Coeffs<M, MulCache> {
+    pub(super) fn mul_cache<const M: usize>(&self) -> Coeffs<M, MulCache> {
         const { assert!(C.is_multiple_of(N) && M * 2 == C) };
 
         let mut r = Coeffs::zero();
@@ -605,7 +608,7 @@ impl<const C: usize> Coeffs<C, Ntt> {
         r
     }
 
-    fn inverse_ntt(mut self) -> Coeffs<C, Normal> {
+    pub(super) fn inverse_ntt(mut self) -> Coeffs<C, Normal> {
         const { assert!(C.is_multiple_of(N)) };
 
         for ch in self.0.as_chunks_mut().0 {
@@ -827,7 +830,7 @@ impl Coeffs<N, Normal> {
     ///
     /// `ByteDecode_1` is just `BytesToBits`.
     /// `Decompress_1` maps set bits to Q/2.
-    fn from_message_bits(m: Message) -> Self {
+    pub(super) fn from_message_bits(m: Message) -> Self {
         let mut r = Self::zero();
 
         for (i, byte) in m.0.iter().enumerate() {
@@ -840,7 +843,7 @@ impl Coeffs<N, Normal> {
     }
 
     /// This is `ByteEncode_1(Compress_1(m))`
-    fn to_message_bits(&self) -> Message {
+    pub(super) fn to_message_bits(&self) -> Message {
         let mut r = Message([0; 32]);
 
         for (i, r) in r.0.iter_mut().enumerate() {
@@ -849,7 +852,9 @@ impl Coeffs<N, Normal> {
 
         r
     }
+}
 
+impl Coeffs<N, Normal> {
     /// This is `ByteEncode_4(Compress_4(v))`
     ///
     /// Each pair of coefficients becomes one byte, low nibble first.
@@ -879,7 +884,7 @@ impl Coeffs<N, Normal> {
 
 impl<const C: usize> Coeffs<C, Normal> {
     /// NTT of each polynomial
-    fn ntt(mut self) -> Coeffs<C, Ntt> {
+    pub(super) fn ntt(mut self) -> Coeffs<C, Ntt> {
         const { assert!(C.is_multiple_of(N)) };
 
         for ch in self.0.as_chunks_mut().0 {
@@ -889,7 +894,7 @@ impl<const C: usize> Coeffs<C, Normal> {
     }
 
     /// Simple addition
-    fn add(mut self, term: &Self) -> Self {
+    pub(super) fn add(mut self, term: &Self) -> Self {
         for (ss, tt) in self.0.iter_mut().zip(term.0.iter()) {
             *ss += *tt;
         }
@@ -898,7 +903,7 @@ impl<const C: usize> Coeffs<C, Normal> {
     }
 
     /// Simple subtraction
-    fn sub(mut self, term: &Self) -> Self {
+    pub(super) fn sub(mut self, term: &Self) -> Self {
         for (ss, tt) in self.0.iter_mut().zip(term.0.iter()) {
             *ss -= *tt;
         }
@@ -907,7 +912,7 @@ impl<const C: usize> Coeffs<C, Normal> {
     }
 }
 
-fn sample_cbd2(buf: &[u8; 128], out: &mut [i16; 256]) {
+pub(super) fn sample_cbd2(buf: &[u8; 128], out: &mut [i16; 256]) {
     let (buf_chunks, _) = buf.as_chunks::<4>();
     let (out_chunks, _) = out.as_chunks_mut::<8>();
     for (in_bytes, out_coeffs) in buf_chunks.iter().zip(out_chunks.iter_mut()) {
@@ -927,9 +932,9 @@ const K_BYTE: u8 = K as u8;
 const DU: usize = 10;
 const DV: usize = 4;
 
-const Q: i16 = 3329;
-const Q_HALF: i16 = (Q + 1) / 2;
-const N: usize = 256;
+pub(super) const Q: i16 = 3329;
+pub(super) const Q_HALF: i16 = (Q + 1) / 2;
+pub(super) const N: usize = 256;
 
 #[cfg(test)]
 mod tests {
