@@ -1,8 +1,10 @@
 // Written for Graviola by Joe Birr-Pixton, 2026.
 // SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
 
-use super::{K, N, Q};
-use crate::{low, mid::sha3};
+use super::K;
+use crate::mid::mlkem::N;
+use crate::mid::mlkem::sample_ntt::{Shake128ForMlKem, sample_poly_ntt_8x};
+use crate::mid::sha3;
 
 /// Sample A^ from `rho`.
 ///
@@ -113,201 +115,10 @@ fn sample_ntt_internal<const TRANSPOSED: bool>(
     r
 }
 
-pub(in crate::mid) fn sample_poly_ntt_8x(
-    rho: &[u8; 32],
-    inputs: &[[u8; 2]; 8],
-    outputs: &mut [i16; N * 8],
-) {
-    let mut buf = [0; 40];
-    buf[..32].copy_from_slice(rho);
-    buf[34] = sha3::SHAKE_PAD_BYTE;
-
-    // Expand the indices `inputs` into the prefix of SHAKE inputs, by prepending `rho` and
-    // appending `SHAKE_PAD_BYTE`.
-    let inputs = inputs.map(|ij| {
-        let mut buf_ij = buf;
-        buf_ij[32..34].clone_from_slice(&ij);
-        buf_ij
-    });
-
-    low::mlkem_sample_poly_ntt_8x(
-        &inputs,
-        outputs,
-        sample_poly_ntt_8x_fallback,
-        sample_poly_ntt_tail,
-    )
-}
-
-fn sample_poly_ntt_8x_fallback(inputs: &[[u8; 40]; 8], outputs: &mut [i16; N * 8]) {
-    let (input_quads, _) = inputs.as_chunks::<4>();
-    let (output_quads, _) = outputs.as_chunks_mut::<{ N * 4 }>();
-    for (inputs, outputs) in input_quads.iter().zip(output_quads.iter_mut()) {
-        let sponge_4x = sha3::SqueezingSponge4xShake128::new(inputs);
-
-        let mut samples = [[0; sha3::SHAKE_128_R_BYTES * 3]; 4];
-        let tail_sponges = sponge_4x.squeeze(&mut samples);
-
-        for ((output, samples), tail_sponge) in outputs
-            .as_chunks_mut::<N>()
-            .0
-            .iter_mut()
-            .zip(samples.iter())
-            .zip(tail_sponges)
-        {
-            let tail = Shake128ForMlKem::sample(samples, output);
-            if !tail.is_empty() {
-                Shake128ForMlKem {
-                    sponge: tail_sponge,
-                }
-                .tail_case(tail);
-            }
-        }
-    }
-}
-
-fn sample_poly_ntt_tail(tail_sponge: &mut [u64; 25], tail: &mut [i16]) {
-    Shake128ForMlKem {
-        sponge: sha3::Shake128SqueezingSponge::from_owed_state(*tail_sponge),
-    }
-    .tail_case(tail);
-}
-
-/// SHAKE128, but oriented at use in ML-KEM's `SampleNTT()`
-pub(in crate::mid) struct Shake128ForMlKem {
-    pub(in crate::mid) sponge: sha3::Shake128SqueezingSponge,
-}
-
-impl Shake128ForMlKem {
-    pub(in crate::mid) fn new(message: &[&[u8]]) -> Self {
-        Self {
-            sponge: sha3::Shake128Sponge::new_for_message(message),
-        }
-    }
-
-    /// Extract 256 coefficients that are < Q by rejection sampling.
-    ///
-    /// Refer to FIPS-203 `SampleNTT()`.  This function is the inner rejection loop.
-    pub(in crate::mid) fn sample_into(mut self, output: &mut [i16; 256]) {
-        // First, we squeeze three blocks.  Each block contributes up to 112 coefficients,
-        // so we get 336 candidate coefficients.
-        let mut initial_bytes = [0; sha3::SHAKE_128_R_BYTES * 3];
-        self.sponge.squeeze(&mut initial_bytes);
-        self.sample_from(&initial_bytes, output);
-    }
-
-    /// As [`Self::sample_into`], but with the first three blocks already squeezed into `bytes`.
-    pub(in crate::mid) fn sample_from(
-        self,
-        bytes: &[u8; sha3::SHAKE_128_R_BYTES * 3],
-        output: &mut [i16; 256],
-    ) {
-        let tail = Self::sample(bytes, output);
-
-        // If we were unlucky, 336 candidate coeffients weren't enough.  That
-        // happens with low but not negligible probability (1 in ~120).
-        if !tail.is_empty() {
-            self.tail_case(tail);
-        }
-    }
-
-    /// Sample into `output` using the bytes `samples`
-    ///
-    /// Returns the _unwritten_ items in output.  Call `tail_case()` with this value if
-    /// non-empty.
-    #[must_use]
-    fn sample<'a>(
-        samples: &'_ [u8; sha3::SHAKE_128_R_BYTES * 3],
-        output: &'a mut [i16; 256],
-    ) -> &'a mut [i16] {
-        let used = low::mlkem_rej_uniform_vartime(output, samples) as usize;
-        output.split_at_mut(used).1
-    }
-
-    fn tail_case(self, output: &mut [i16]) {
-        let tail_iterator = Shake128TwelveBitIterator::new(self.sponge).filter(|f| *f < Q);
-
-        for (out, coeff) in output.iter_mut().zip(tail_iterator) {
-            *out = coeff;
-        }
-    }
-}
-
-/// Iterates over 12-bit samples drawn from `sponge`.
-struct Shake128TwelveBitIterator {
-    sponge: sha3::Shake128SqueezingSponge,
-    samples: [i16; Self::SAMPLE_COUNT],
-    used: usize,
-}
-
-impl Shake128TwelveBitIterator {
-    fn new(sponge: sha3::Shake128SqueezingSponge) -> Self {
-        Self {
-            sponge,
-            samples: [0; Self::SAMPLE_COUNT],
-            used: Self::SAMPLE_COUNT,
-        }
-    }
-
-    /// Each three bytes of SHAKE output yields two coefficients.
-    const SAMPLE_COUNT: usize = sha3::SHAKE_128_R_BYTES / 3 * 2;
-}
-
-impl Iterator for Shake128TwelveBitIterator {
-    type Item = i16;
-
-    #[cold]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.used == self.samples.len() {
-            let mut bytes = [0u8; sha3::SHAKE_128_R_BYTES];
-            self.sponge.squeeze(&mut bytes);
-
-            let (chunks, _) = bytes.as_chunks::<3>();
-            for (buf, d) in chunks
-                .iter()
-                .zip(self.samples.as_chunks_mut::<2>().0.iter_mut())
-            {
-                d[0] = (u16::from_le_bytes([buf[0], buf[1]]) & 0xfff) as i16;
-                d[1] = (u16::from_le_bytes([buf[1], buf[2]]) >> 4) as i16;
-            }
-            self.used = 0;
-        }
-
-        let item = self.samples[self.used];
-        self.used += 1;
-        Some(item)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sample_poly_ntt_8x_matches_fallback() {
-        // About 1 in 120 polynomials needs the tail case, so this covers
-        // a good number of those, across every output position.
-        let mut seed = [0u8; 32];
-        for iter in 0..2000u32 {
-            seed[..4].copy_from_slice(&iter.to_le_bytes());
-            let mut rho = sha3::Shake128Sponge::new_for_message(&[&seed]);
-            let mut rho_bytes = [0u8; 32];
-            rho.squeeze(&mut rho_bytes);
-
-            let inputs: [[u8; 2]; 8] = core::array::from_fn(|i| [i as u8, (iter % 3) as u8]);
-            let mut got = [0i16; N * 8];
-            sample_poly_ntt_8x(&rho_bytes, &inputs, &mut got);
-
-            let mut expected = [0i16; N * 8];
-            for (ij, out) in inputs
-                .iter()
-                .zip(expected.as_chunks_mut::<N>().0.iter_mut())
-            {
-                Shake128ForMlKem::new(&[&rho_bytes, ij]).sample_into(out);
-            }
-
-            assert_eq!(got, expected, "mismatch for iteration {iter}");
-        }
-    }
+    use crate::low;
 
     #[test]
     fn ninth_poly_matches_unpaired() {

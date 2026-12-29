@@ -8,6 +8,8 @@ use core::marker::PhantomData;
 
 use crate::low::{self, ct_select_i16};
 
+pub(super) mod sample_ntt;
+
 /// A K-PKE message.
 #[doc(hidden)]
 pub struct Message(pub [u8; 32]);
