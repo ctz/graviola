@@ -147,7 +147,8 @@ impl VerifyingKey {
         let m = self.0.public_op(c).map_err(|_| Error::BadSignature)?;
 
         let mut m_bytes = [0u8; rsa_pub::MAX_PUBLIC_MODULUS_BYTES];
-        let m_bytes = m.to_bytes(&mut m_bytes)?;
+        let m_bytes = to_octets(&m, &mut m_bytes[..self.0.modulus_len_bytes()])
+            .map_err(|_| Error::BadSignature)?;
 
         let mut actual_m = [0u8; rsa_pub::MAX_PUBLIC_MODULUS_BYTES];
         let actual_m = &mut actual_m[..self.0.modulus_len_bytes()];
@@ -224,9 +225,10 @@ impl VerifyingKey {
         let m = self.0.public_op(c).map_err(|_| Error::BadSignature)?;
 
         let mut m_bytes = [0u8; rsa_pub::MAX_PUBLIC_MODULUS_BYTES];
-        let m_bytes_len = m.to_bytes(&mut m_bytes)?.len();
+        let m_bytes = &mut m_bytes[..self.0.modulus_len_bytes()];
+        to_octets(&m, m_bytes).map_err(|_| Error::BadSignature)?;
 
-        pkcs1::verify_pss_sig::<H>(&mut m_bytes[..m_bytes_len], hash.as_ref())
+        pkcs1::verify_pss_sig::<H>(m_bytes, hash.as_ref())
     }
 }
 
@@ -527,7 +529,7 @@ impl SigningKey {
 
         let m = PosInt::from_bytes(m)?;
         let c = self.0.private_op(&m).map_err(|_| Error::BadSignature)?;
-        c.to_bytes(signature)
+        to_octets(&c, &mut signature[..self.0.modulus_len_bytes()])
     }
 
     fn _sign_pss<'a, H: Hash>(
@@ -547,8 +549,21 @@ impl SigningKey {
         pkcs1::encode_pss_sig::<H>(m, &mut SystemRandom, hash.as_ref())?;
         let m = PosInt::from_bytes(m)?;
         let c = self.0.private_op(&m).map_err(|_| Error::BadSignature)?;
-        c.to_bytes(signature)
+        to_octets(&c, &mut signature[..self.0.modulus_len_bytes()])
     }
+}
+
+fn to_octets<'a, const N: usize>(value: &PosInt<N>, out: &'a mut [u8]) -> Result<&'a [u8], Error> {
+    let mut words = [0u8; rsa_pub::MAX_PUBLIC_MODULUS_BYTES];
+    let words = value.to_bytes(&mut words)?;
+    let (excess, value) = words.split_at(words.len().saturating_sub(out.len()));
+    if excess.iter().any(|b| *b != 0x00) {
+        return Err(Error::OutOfRange);
+    }
+    let (padding, rest) = out.split_at_mut(out.len() - value.len());
+    padding.fill(0x00);
+    rest.copy_from_slice(value);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -574,6 +589,60 @@ mod tests {
 
         let sig = private.sign_pss_sha512(buf, b"hello").unwrap();
         public.verify_pss_sha512(sig, b"hello").unwrap();
+    }
+
+    fn odd_length_keys() -> [(&'static [u8], &'static [u8]); 6] {
+        [
+            (
+                include_bytes!("rsa/rsa2041.der"),
+                include_bytes!("rsa/rsa2041-pkcs1-sha256.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2047.der"),
+                include_bytes!("rsa/rsa2047-pkcs1-sha256.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2049.der"),
+                include_bytes!("rsa/rsa2049-pkcs1-sha256.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2056.der"),
+                include_bytes!("rsa/rsa2056-pkcs1-sha256.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2111.der"),
+                include_bytes!("rsa/rsa2111-pkcs1-sha256.sig"),
+            ),
+            (
+                include_bytes!("rsa/rsa2113.der"),
+                include_bytes!("rsa/rsa2113-pkcs1-sha256.sig"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn pkcs1_verify_with_any_modulus_length() {
+        for (key, sig) in odd_length_keys() {
+            let private_key = SigningKey::from_pkcs1_der(key).unwrap();
+            assert_eq!(sig.len(), private_key.modulus_len_bytes());
+            private_key
+                .public_key()
+                .verify_pkcs1_sha256(sig, b"hello")
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn signatures_are_modulus_length_for_any_modulus_length() {
+        let mut buf = [0u8; 512];
+        for (key, _) in odd_length_keys() {
+            let private_key = SigningKey::from_pkcs1_der(key).unwrap();
+            let public_key = private_key.public_key();
+
+            let sig = private_key.sign_pkcs1_sha256(&mut buf, b"hello").unwrap();
+            assert_eq!(sig.len(), private_key.modulus_len_bytes());
+            public_key.verify_pkcs1_sha256(sig, b"hello").unwrap();
+        }
     }
 
     #[test]
