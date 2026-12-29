@@ -955,4 +955,115 @@ mod tests {
             Some(Error::OutOfRange)
         );
     }
+
+    /// `Compress_d(x) = round((2^d / q) * x) mod 2^d`, in exact integer arithmetic.
+    fn compress_reference(x: i16, d: u32) -> u16 {
+        let (x, q) = (x as u32, Q as u32);
+        (((x << (d + 1)) + q) / (2 * q) % (1 << d)) as u16
+    }
+
+    /// `Decompress_d(y) = round((q / 2^d) * y)`, in exact integer arithmetic.
+    fn decompress_reference(y: u16, d: u32) -> i16 {
+        let (y, q) = (y as u32, Q as u32);
+        ((2 * q * y + (1 << d)) / (1 << (d + 1))) as i16
+    }
+
+    /// `ByteEncode_d(values)`: each value contributes `d` bits, least significant first.
+    fn byte_encode_reference<const B: usize>(values: &[u16], d: usize) -> [u8; B] {
+        assert_eq!(values.len() * d, B * 8);
+        let mut bytes = [0u8; B];
+        for (i, value) in values.iter().enumerate() {
+            for bit in 0..d {
+                let position = i * d + bit;
+                bytes[position / 8] |= ((value >> bit & 1) as u8) << (position % 8);
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn compress_4_exhaustive() {
+        for x in 0..Q {
+            assert_eq!(compress_4(x) as u16, compress_reference(x, 4), "x = {x}");
+        }
+    }
+
+    #[test]
+    fn compress_10_exhaustive() {
+        for x in 0..Q {
+            assert_eq!(compress_10(x), compress_reference(x, 10), "x = {x}");
+        }
+    }
+
+    #[test]
+    fn decompress_4_exhaustive() {
+        for y in 0..1 << 4 {
+            assert_eq!(decompress_4(y), decompress_reference(y, 4), "y = {y}");
+        }
+    }
+
+    #[test]
+    fn decompress_10_exhaustive() {
+        for y in 0..1 << 10 {
+            assert_eq!(decompress_10(y), decompress_reference(y, 10), "y = {y}");
+        }
+    }
+
+    #[test]
+    fn du_10_bytes_round_trip() {
+        // Every ten-bit value appears at every position.
+        for offset in 0..1 << 10 {
+            let values: [u16; K * N] = core::array::from_fn(|i| ((i + offset) % (1 << 10)) as u16);
+            let bytes = byte_encode_reference::<960>(&values, 10);
+
+            let coeffs = Coeffs::decompress_from_bytes_du_10(&bytes);
+            for (coeff, value) in coeffs.0.iter().zip(values) {
+                assert_eq!(*coeff, decompress_reference(value, 10));
+            }
+
+            let mut round_trip = [0u8; 960];
+            coeffs.compress_into_bytes_du_10(&mut round_trip);
+            assert_eq!(round_trip, bytes, "offset = {offset}");
+        }
+    }
+
+    #[test]
+    fn dv_4_bytes_round_trip() {
+        // Every four-bit value appears at every position.
+        for offset in 0..1 << 4 {
+            let values: [u16; N] = core::array::from_fn(|i| ((i + offset) % (1 << 4)) as u16);
+            let bytes = byte_encode_reference::<128>(&values, 4);
+
+            let coeffs = Coeffs::decompress_from_bytes_dv_4(&bytes);
+            for (coeff, value) in coeffs.0.iter().zip(values) {
+                assert_eq!(*coeff, decompress_reference(value, 4));
+            }
+
+            let mut round_trip = [0u8; 128];
+            coeffs.compress_into_bytes_dv_4(&mut round_trip);
+            assert_eq!(round_trip, bytes, "offset = {offset}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod compress_1_tests {
+    use super::*;
+
+    #[test]
+    fn compress_1_x8_exhaustive() {
+        for x in 0..Q {
+            // `Compress_1(x) = round((2 / q) * x) mod 2`, in exact integer arithmetic.
+            let expected = ((4 * x as u32 + Q as u32) / (2 * Q as u32) % 2) as u8;
+
+            // `Compress_1(0)` is zero, so this isolates each position in turn.
+            for i in 0..8 {
+                let mut coeffs = [0; 8];
+                coeffs[i] = x;
+                assert_eq!(compress_1_x8(&coeffs), expected << i, "x = {x}, i = {i}");
+            }
+
+            assert_eq!(compress_1_x8(&[x; 8]), expected * 0xff, "x = {x}");
+        }
+    }
 }
