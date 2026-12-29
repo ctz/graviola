@@ -5,6 +5,8 @@
 
 use super::mlkem::{Coeffs, N, Normal, Q, Q_HALF};
 
+mod sample_ntt;
+
 /// `Compress_5(x) = round((2^5 / q) * x) mod 2^5`, for x in [0, Q)
 ///
 /// Division-free so no variable-time division instruction is emitted
