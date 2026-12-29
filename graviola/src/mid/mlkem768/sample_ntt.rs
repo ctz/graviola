@@ -113,7 +113,11 @@ fn sample_ntt_internal<const TRANSPOSED: bool>(
     r
 }
 
-fn sample_poly_ntt_8x(rho: &[u8; 32], inputs: &[[u8; 2]; 8], outputs: &mut [i16; N * 8]) {
+pub(in crate::mid) fn sample_poly_ntt_8x(
+    rho: &[u8; 32],
+    inputs: &[[u8; 2]; 8],
+    outputs: &mut [i16; N * 8],
+) {
     let mut buf = [0; 40];
     buf[..32].copy_from_slice(rho);
     buf[34] = sha3::SHAKE_PAD_BYTE;
@@ -169,12 +173,12 @@ fn sample_poly_ntt_tail(tail_sponge: &mut [u64; 25], tail: &mut [i16]) {
 }
 
 /// SHAKE128, but oriented at use in ML-KEM's `SampleNTT()`
-struct Shake128ForMlKem {
-    sponge: sha3::Shake128SqueezingSponge,
+pub(in crate::mid) struct Shake128ForMlKem {
+    pub(in crate::mid) sponge: sha3::Shake128SqueezingSponge,
 }
 
 impl Shake128ForMlKem {
-    fn new(message: &[&[u8]]) -> Self {
+    pub(in crate::mid) fn new(message: &[&[u8]]) -> Self {
         Self {
             sponge: sha3::Shake128Sponge::new_for_message(message),
         }
@@ -183,7 +187,7 @@ impl Shake128ForMlKem {
     /// Extract 256 coefficients that are < Q by rejection sampling.
     ///
     /// Refer to FIPS-203 `SampleNTT()`.  This function is the inner rejection loop.
-    fn sample_into(mut self, output: &mut [i16; 256]) {
+    pub(in crate::mid) fn sample_into(mut self, output: &mut [i16; 256]) {
         // First, we squeeze three blocks.  Each block contributes up to 112 coefficients,
         // so we get 336 candidate coefficients.
         let mut initial_bytes = [0; sha3::SHAKE_128_R_BYTES * 3];
@@ -192,7 +196,11 @@ impl Shake128ForMlKem {
     }
 
     /// As [`Self::sample_into`], but with the first three blocks already squeezed into `bytes`.
-    fn sample_from(self, bytes: &[u8; sha3::SHAKE_128_R_BYTES * 3], output: &mut [i16; 256]) {
+    pub(in crate::mid) fn sample_from(
+        self,
+        bytes: &[u8; sha3::SHAKE_128_R_BYTES * 3],
+        output: &mut [i16; 256],
+    ) {
         let tail = Self::sample(bytes, output);
 
         // If we were unlucky, 336 candidate coeffients weren't enough.  That
