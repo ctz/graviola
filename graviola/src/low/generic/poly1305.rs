@@ -127,7 +127,7 @@ fn mul(h: &mut [u64; 3], r: &[u64; 2]) {
     //          e2   e1   e0
     let (d0, d1) = mul64(r[0], h[0]);
     let (d2, d3) = mul64(r[0], h[1]);
-    let d4 = r[0].wrapping_mul(h[2]);
+    let d4 = r[0] * h[2];
     let e0 = d0;
     let (e1, carry) = d1.overflowing_add(d2);
     let (e2, _) = d3.carrying_add(d4, carry);
@@ -142,7 +142,7 @@ fn mul(h: &mut [u64; 3], r: &[u64; 2]) {
     //     s5   e4   e3
     let (d0, d1) = mul64(r[1], h[0]);
     let (d2, d3) = mul64(r[1], h[1]);
-    let d4 = r[1].wrapping_mul(h[2]);
+    let d4 = r[1] * h[2];
     let e3 = d0;
     let (e4, carry) = d1.overflowing_add(d2);
     let (e5, _) = d3.carrying_add(d4, carry);
@@ -160,7 +160,7 @@ fn mul(h: &mut [u64; 3], r: &[u64; 2]) {
     // Partially reduce the result so it fits within 131 bits
     let mut carry;
     (h[0], carry) = f0.overflowing_add(f2 & !0x03);
-    (h[1], carry) = f1.carrying_add(f3.wrapping_add(f3 >> 2), carry);
+    (h[1], carry) = f1.carrying_add(f3 + (f3 >> 2), carry);
     (h[2], _) = (f2 & 0x03).carrying_add(0, carry);
     (h[0], carry) = h[0].overflowing_add((f3 << 62) | (f2 >> 2));
     (h[1], carry) = h[1].carrying_add(0, carry);
