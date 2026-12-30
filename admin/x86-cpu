@@ -64,7 +64,7 @@ elif mode == "markdown-table":
         js = json.load(open(f))
         data.append(js)
 
-    print("| Name | Supported? | AVX512-AES-GCM? | Details |")
+    print("| Name | Supported? | AVX512? | Details |")
     print("| --- | --- | --- | --- |")
 
     def tick(b):

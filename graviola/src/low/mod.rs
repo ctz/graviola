@@ -23,9 +23,11 @@ mod generic {
     #[cfg(not(target_arch = "aarch64"))]
     pub(super) mod sha256;
     pub(super) mod sha3;
+    #[cfg(not(target_arch = "x86_64"))]
     pub(super) mod sha512;
 
     full_platform! {
+        pub(super) mod cpu;
         pub(super) mod zeroise;
     }
 
@@ -44,6 +46,8 @@ full_platform! {
     mod posint;
 
     pub(crate) use entry::Entry;
+    pub(crate) use generic::cpu::is_cpu_supported;
+    use generic::cpu::verify_cpu_features;
     pub(crate) use generic::zeroise::{zeroise, zeroise_value};
     pub(crate) use posint::{PosInt, SecretPosInt};
 
@@ -56,8 +60,8 @@ cfg_if::cfg_if! {
     if #[cfg(target_arch = "x86_64")] {
         mod x86_64;
 
-        pub(in crate::low) use x86_64::cpu::{enter_cpu_state, zero_bytes, ct_compare_bytes, leave_cpu_state, verify_cpu_features};
-        pub(crate) use x86_64::cpu::is_cpu_supported;
+        use x86_64::cpu;
+        pub(in crate::low) use x86_64::cpu::{zero_bytes, ct_compare_bytes};
         pub(crate) use x86_64::chacha20;
         pub(crate) use x86_64::aes::AesKey;
         pub(crate) use x86_64::aes_gcm;
@@ -135,7 +139,7 @@ cfg_if::cfg_if! {
         pub(crate) use x86_64::p384_montjdouble::p384_montjdouble;
         pub(crate) use x86_64::p384_montjmixadd::p384_montjmixadd;
         pub(crate) use x86_64::sha256_mux::sha256_compress_blocks;
-        pub(crate) use x86_64::sha512_mux::sha512_compress_blocks;
+        pub(crate) use x86_64::sha512::sha512_compress_blocks;
         pub(crate) use x86_64::sha3_keccak_f1600_mux::{sha3_keccak_f1600, sha3_keccak2_f1600};
         pub(crate) use x86_64::sha3_keccak4_f1600_shim::sha3_keccak4_f1600;
         pub(crate) use x86_64::sha3_keccak8_f1600_mux::{sha3_keccak6of8_f1600, sha3_keccak8_f1600};
@@ -144,8 +148,8 @@ cfg_if::cfg_if! {
     } else if #[cfg(target_arch = "aarch64")] {
         mod aarch64;
 
-        pub(in crate::low) use aarch64::cpu::{enter_cpu_state, zero_bytes, ct_compare_bytes, leave_cpu_state, verify_cpu_features};
-        pub(crate) use aarch64::cpu::is_cpu_supported;
+        use aarch64::cpu;
+        pub(in crate::low) use aarch64::cpu::{zero_bytes, ct_compare_bytes};
         pub(crate) use aarch64::aes::AesKey;
         pub(crate) use aarch64::aes_gcm;
         pub(crate) use aarch64::bignum_add::bignum_add;

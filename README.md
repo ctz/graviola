@@ -41,8 +41,9 @@ but there is also a public API for general-purpose use.
 
 - `aarch64` requires `aes`, `sha2`, `pmull`, and `neon` CPU features.
   (This notably excludes Raspberry PI 4 and earlier, but covers Raspberry Pi 5.)
-- `x86_64` requires `aes`, `ssse3`, `avx`, `avx2`, `adx`, `bmi2`, and `pclmulqdq` CPU features.
-  (This is most x86_64 CPUs made since around ~2014.)
+- `x86_64` requires `adx`, `aes`, `avx`, `avx2`, `bmi1`, `bmi2`, `pclmulqdq`, and `ssse3`.
+  Most x86_64 CPUs made since ~2014 support these features.
+  See the [x86-64 CPU compatibility table](https://github.com/ctz/graviola/blob/main/COMPATIBILITY.md).
 
 Other platforms provide a much-reduced API, and at a lower level of assurance.
 
@@ -184,8 +185,9 @@ SHA256 has straightforward implementations using hashing intrinsics
 (aka "SHA-NI" on x86_64, "sha" extension on aarch64) with runtime fallback
 on x86_64 to a pure Rust version if needed.
 
-SHA384/SHA512 on x86_64 has an AVX2 by-4 implementation, plus an AVX2 interleaved
-single block implementation.
+On x86_64, SHA384 and SHA512 always use AVX2 and BMI2. We compute the
+message schedules for four blocks in parallel. For each remaining block,
+we interleave message scheduling with the compression rounds.
 
 AES and GHASH always use intrinsics (there are no fallbacks).
 

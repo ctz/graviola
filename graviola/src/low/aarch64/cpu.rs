@@ -203,14 +203,13 @@ macro_rules! have_cpu_feature {
 // A value of this type is proof that the CPU dynamic feature check has happened.
 cpu_feature_token!(HaveSha3, "sha3");
 
-pub(crate) fn verify_cpu_features() {
-    assert!(
-        is_cpu_supported(),
-        "graviola requires aes, neon, pmull, and sha2 CPU support"
-    );
+#[cold]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(in crate::low) fn unsupported_cpu() -> ! {
+    panic!("graviola requires aes, neon, pmull, and sha2 CPU support");
 }
 
-pub(crate) fn is_cpu_supported() -> bool {
+pub(in crate::low) fn has_required_features() -> bool {
     have_cpu_feature!("neon")
         && have_cpu_feature!("aes")
         && have_cpu_feature!("pmull")
