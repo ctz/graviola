@@ -7,7 +7,7 @@ use super::cpu::HaveAvx512ForMlKem;
 use super::sha3_keccak8_f1600::sha3_keccak8_f1600;
 use crate::low::KECCAK_RC;
 
-pub(crate) fn mlkem768_sample_poly_ntt_8x(
+pub(crate) fn mlkem_sample_poly_ntt_8x(
     inputs: &[[u8; 40]; 8],
     outputs: &mut [i16; 256 * 8],
     fallback_fn: fn(&[[u8; 40]; 8], &mut [i16; 256 * 8]),

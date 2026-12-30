@@ -1073,7 +1073,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "graviola"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "aws-lc-rs",
  "cfg-if",
@@ -2229,9 +2229,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "rustls-graviola"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "env_logger",
  "graviola",

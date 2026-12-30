@@ -1,6 +1,6 @@
 [package]
 name = "rustls-graviola"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2024"
 repository = "https://github.com/ctz/graviola/"
 license = "Apache-2.0 OR ISC OR MIT-0"
@@ -10,8 +10,8 @@ rust-version = "1.85"
 readme = "README.md"
 
 [dependencies]
-graviola = { version = "0.4.6", path = "../graviola" }
-rustls = { version = "0.23.18", default-features = false, features = ["std", "tls12"] }
+graviola = { version = "0.4.7", path = "../graviola" }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 
 [dev-dependencies]
 env_logger = "0.11"
@@ -20,7 +20,7 @@ http-body-util = "0.1"
 hyper = { version = "1", default-features = false }
 hyper-rustls = { version = "0.27", default-features = false, features = ["native-tokio", "http1", "tls12", "logging"] }
 hyper-util = { version = "0.1", default-features = false, features = ["server-auto"] }
-rustls = { version = "0.23.23", default-features = false, features = ["aws-lc-rs", "ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "ring"] }
 tokio = { version = "1.0", features = ["io-std", "macros", "net", "rt-multi-thread"] }
 tokio-rustls = { version = "0.26", default-features = false }
 

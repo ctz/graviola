@@ -71,14 +71,45 @@ fn all_key_exchanges() {
     }
 }
 
+/// No provider enables these groups by default, so configure them on both peers.
+#[test]
+fn non_default_key_exchanges() {
+    for (kx, aws_lc_rs_kx) in [
+        (
+            rustls_graviola::kx::MLKEM1024,
+            aws_lc_rs::kx_group::MLKEM1024,
+        ),
+        (
+            rustls_graviola::kx::SECP384R1MLKEM1024,
+            aws_lc_rs::kx_group::SECP384R1MLKEM1024,
+        ),
+    ] {
+        let provider: Arc<_> = CryptoProvider {
+            kx_groups: vec![kx],
+            ..rustls_graviola::default_provider()
+        }
+        .into();
+        let aws_lc_rs_provider: Arc<_> = CryptoProvider {
+            kx_groups: vec![aws_lc_rs_kx],
+            ..aws_lc_rs::default_provider()
+        }
+        .into();
+
+        for other in [aws_lc_rs_provider, provider.clone()] {
+            test_client(provider.clone(), other.clone(), KeyType::Rsa2048);
+            test_server(provider.clone(), other, KeyType::Rsa2048);
+        }
+    }
+}
+
 fn test_key_exchange(kx: &'static dyn SupportedKxGroup, other: OtherProvider, key_type: KeyType) {
     let provider: Arc<_> = CryptoProvider {
         kx_groups: vec![kx],
         ..rustls_graviola::default_provider()
     }
     .into();
-    test_client(provider.clone(), other, key_type);
-    test_server(provider, other, key_type);
+    test_client(provider.clone(), other.into_provider(), key_type);
+    test_server(provider, other.into_provider(), key_type);
 }
 
 fn test_suite(suite: rustls::SupportedCipherSuite, key_type: KeyType) {
@@ -88,13 +119,13 @@ fn test_suite(suite: rustls::SupportedCipherSuite, key_type: KeyType) {
     }
     .into();
     for other in OtherProvider::OTHERS {
-        test_client(provider.clone(), *other, key_type);
-        test_server(provider.clone(), *other, key_type);
+        test_client(provider.clone(), other.into_provider(), key_type);
+        test_server(provider.clone(), other.into_provider(), key_type);
     }
 }
 
-fn test_client(provider: Arc<CryptoProvider>, other: OtherProvider, key_type: KeyType) {
-    let server_config = server_config(other.into_provider(), key_type);
+fn test_client(provider: Arc<CryptoProvider>, other: Arc<CryptoProvider>, key_type: KeyType) {
+    let server_config = server_config(other, key_type);
     let client_config = client_config(provider.clone(), key_type);
 
     assert!(matches!(
@@ -110,9 +141,9 @@ fn test_client(provider: Arc<CryptoProvider>, other: OtherProvider, key_type: Ke
     println!("RESUMED: client with {provider:?} {key_type:?} OK");
 }
 
-fn test_server(provider: Arc<CryptoProvider>, other: OtherProvider, key_type: KeyType) {
+fn test_server(provider: Arc<CryptoProvider>, other: Arc<CryptoProvider>, key_type: KeyType) {
     let server_config = server_config(provider.clone(), key_type);
-    let client_config = client_config(other.into_provider(), key_type);
+    let client_config = client_config(other, key_type);
 
     assert!(matches!(
         exercise(client_config.clone(), server_config.clone()),
@@ -253,6 +284,9 @@ enum OtherProvider {
 impl OtherProvider {
     fn into_provider(self) -> Arc<CryptoProvider> {
         match self {
+            // *ring* has no post-quantum key exchange, but it is still a peer
+            // that is worth interoperating with.
+            #[expect(deprecated)]
             Self::BaselineRing => ring::default_provider().into(),
             Self::BaselineAwsLcRs => aws_lc_rs::default_provider().into(),
             Self::SelfTest => rustls_graviola::default_provider().into(),

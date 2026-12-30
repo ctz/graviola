@@ -26,12 +26,13 @@
 //! # }
 //! ```
 
-use core::fmt;
 use core::marker::PhantomData;
 
+use super::mlkem::{Coeffs, KpkeRandomness, N, Normal, Ntt, Q, Q_HALF, sample_cbd2};
+pub use super::mlkem::{Message, SharedSecret};
 use crate::{Error, low};
 use crate::{
-    low::{ct_copy, ct_equal, ct_select_i16},
+    low::{ct_copy, ct_equal},
     mid::{
         rng::{RandomSource, SystemRandom},
         sha3,
@@ -205,7 +206,7 @@ impl DecapKey {
         s_hat.reduce_in_place();
         let decap = s_hat.to_bytes();
 
-        (encap, a_hat.transpose(), decap)
+        (encap, a_hat.transpose::<K>(), decap)
     }
 
     /// This is Algorithm 15: K-PKE.Decrypt(dk_PKE, c)
@@ -220,7 +221,7 @@ impl DecapKey {
         let v_prime = Coeffs::decompress_from_bytes_dv_4(c_2.try_into().unwrap());
 
         // 5. s^ <- ByteDecode_12(dk_PKE)
-        let s_hat = Coeffs::from_bytes(&self.dk_pke);
+        let s_hat = Coeffs::<{ K * N }, Ntt>::from_bytes(&self.dk_pke);
 
         // 6. w <- v' - NTT-1(transpose(s^) * NTT(u'))
         let w = v_prime.sub(&s_hat.mul_and_inverse_ntt(&u_prime.ntt()));
@@ -257,7 +258,7 @@ impl EncapKey {
         //   test <- ByteEncode_12(ByteDecode_12(ek[0 ∶ 384k]))
         //
         // If test != ek[0 ∶ 384k], then input checking failed.
-        if t_hat != Coeffs::from_bytes(&t_hat).to_bytes() {
+        if t_hat != Coeffs::<{ K * N }, Ntt>::from_bytes(&t_hat).to_bytes() {
             return Err(Error::OutOfRange);
         }
 
@@ -326,7 +327,7 @@ impl EncapKey {
         j_spare: Option<(sha3::Shake256Sponge, &[u8; sha3::SHAKE_256_R_BYTES])>,
     ) -> (Ciphertext, Option<sha3::Shake256Sponge>) {
         // 2. t^ <- ByteDecode12(ekPKE[0 ∶ 384k])
-        let t_hat = Coeffs::from_bytes(&self.t_hat);
+        let t_hat = Coeffs::<{ K * N }, Ntt>::from_bytes(&self.t_hat);
 
         // 3. 𝜌 <- ekPKE[384k ∶ 384k + 32]
         //  - only required for a_hat expansion
@@ -378,75 +379,6 @@ impl AsRef<[u8; 1088]> for Ciphertext {
     }
 }
 
-/// A K-PKE message.
-#[doc(hidden)]
-pub struct Message(pub [u8; 32]);
-
-impl Drop for Message {
-    fn drop(&mut self) {
-        low::zeroise(&mut self.0);
-    }
-}
-
-/// K-PKE randomness input.
-struct KpkeRandomness([u8; 32]);
-
-/// An ML-KEM shared secret.
-pub struct SharedSecret([u8; 32]);
-
-impl AsRef<[u8; 32]> for SharedSecret {
-    fn as_ref(&self) -> &[u8; 32] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for SharedSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("SharedSecret").finish_non_exhaustive()
-    }
-}
-
-impl Drop for SharedSecret {
-    fn drop(&mut self) {
-        low::zeroise(&mut self.0);
-    }
-}
-
-/// Tracks what the values in a `Coeffs` mean.
-trait Domain: Clone {}
-
-/// Coefficients in normal domain.
-#[derive(Clone)]
-struct Normal;
-impl Domain for Normal {}
-
-/// Coefficients in NTT domain.
-#[derive(Clone)]
-struct Ntt;
-impl Domain for Ntt {}
-
-/// Multiplication cache values.
-#[derive(Clone)]
-struct MulCache;
-impl Domain for MulCache {}
-
-#[derive(Clone, Debug)]
-#[repr(align(32))]
-struct Coeffs<const C: usize, D: Domain>([i16; C], PhantomData<D>);
-
-impl<const C: usize, D: Domain> Coeffs<C, D> {
-    const fn zero() -> Self {
-        Self([0; C], PhantomData)
-    }
-
-    /// Reduce coefficients into [0, Q)
-    fn reduce_in_place(&mut self) {
-        for k in self.0.as_chunks_mut().0 {
-            low::mlkem_reduce(k);
-        }
-    }
-}
-
 impl Coeffs<{ K * K * N }, Ntt> {
     fn sample_poly(rho: &[u8; 32], ninth: Option<sample_ntt::NinthPoly>) -> Self {
         let mut r = Self(sample_ntt::sample_ntt(rho, ninth), PhantomData);
@@ -491,24 +423,6 @@ impl Coeffs<{ K * K * N }, Ntt> {
         r
     }
 
-    fn reorder(&mut self) {
-        for ch in self.0.as_chunks_mut().0 {
-            low::mlkem_unpack(ch);
-        }
-    }
-
-    fn transpose(mut self) -> Self {
-        let (chunks, _) = self.0.as_chunks_mut::<N>();
-
-        for i in 0..K {
-            for j in (i + 1)..K {
-                chunks.swap(i * K + j, j * K + i);
-            }
-        }
-
-        self
-    }
-
     fn mul_and_inverse_ntt(&self, y: &Coeffs<{ K * N }, Ntt>) -> Coeffs<{ K * N }, Normal> {
         let mut r = Coeffs::<_, Ntt>::zero();
 
@@ -536,35 +450,6 @@ impl Coeffs<{ K * K * N }, Ntt> {
 }
 
 impl Coeffs<{ K * N }, Ntt> {
-    /// This is `ByteDecode_12(bytes)`.
-    fn from_bytes(bytes: &[u8; 1152]) -> Self {
-        let mut r = Coeffs::zero();
-
-        let (r_chunks, _) = r.0.as_chunks_mut();
-        let (b_chunks, _) = bytes.as_chunks();
-
-        for (rr, bb) in r_chunks.iter_mut().zip(b_chunks.iter()) {
-            low::mlkem_frombytes(rr, bb);
-            low::mlkem_reduce(rr);
-        }
-
-        r
-    }
-
-    /// This is `ByteEncode_12(self)`
-    fn to_bytes(&self) -> [u8; 1152] {
-        let mut r = [0u8; 1152];
-
-        let (c_chunks, _) = self.0.as_chunks();
-        let (r_chunks, _) = r.as_chunks_mut();
-
-        for (rr, cc) in r_chunks.iter_mut().zip(c_chunks.iter()) {
-            low::mlkem_tobytes(rr, cc);
-        }
-
-        r
-    }
-
     /// This is `NTT-1(self * s)`
     fn mul_and_inverse_ntt(&self, s: &Coeffs<{ K * N }, Ntt>) -> Coeffs<{ N }, Normal> {
         let mut r = Coeffs::zero();
@@ -575,28 +460,6 @@ impl Coeffs<{ K * N }, Ntt> {
         // nb. no need for a tomont here, as `inverse_ntt` incorporates that
 
         r.inverse_ntt()
-    }
-
-    fn mul_cache(&self) -> Coeffs<{ K * 128 }, MulCache> {
-        let mut r = Coeffs::zero();
-
-        let (m, _) = self.0.as_chunks();
-        let (rr, _) = r.0.as_chunks_mut();
-
-        low::mlkem_mulcache_compute(&mut rr[0], &m[0]);
-        low::mlkem_mulcache_compute(&mut rr[1], &m[1]);
-        low::mlkem_mulcache_compute(&mut rr[2], &m[2]);
-
-        r
-    }
-}
-
-impl<const C: usize> Coeffs<C, Ntt> {
-    fn inverse_ntt(mut self) -> Coeffs<C, Normal> {
-        for ch in self.0.as_chunks_mut().0 {
-            low::mlkem_intt(ch);
-        }
-        Coeffs(self.0, PhantomData)
     }
 }
 
@@ -645,22 +508,6 @@ fn decompress_10(y: u16) -> i16 {
     let d = d + 512;
     let d = d >> 10;
     d as i16
-}
-
-/// `Compress_1(x)` for eight coefficients in `[0, Q)`
-fn compress_1_x8(coeffs: &[i16; 8]) -> u8 {
-    let mut r = 0;
-
-    for (i, x) in coeffs.iter().enumerate() {
-        debug_assert!((0..Q).contains(x));
-        let x = (*x as u64) << 1;
-        let x = x + Q_HALF as u64;
-        let x = x * 80635;
-        let x = x >> 28;
-        r |= ((x & 1) as u8) << i;
-    }
-
-    r
 }
 
 impl Coeffs<{ K * N }, Normal> {
@@ -759,14 +606,6 @@ impl Coeffs<{ K * N }, Normal> {
         (a, b, c, j)
     }
 
-    /// K-wise NTT
-    fn ntt(mut self) -> Coeffs<{ K * N }, Ntt> {
-        for ch in self.0.as_chunks_mut().0 {
-            low::mlkem_ntt(ch);
-        }
-        Coeffs(self.0, PhantomData)
-    }
-
     /// This is `ByteEncode_10(Compress_10(u))`
     ///
     /// Each group of four coefficients becomes five bytes,
@@ -816,33 +655,6 @@ impl Coeffs<{ K * N }, Normal> {
 }
 
 impl Coeffs<N, Normal> {
-    /// This is `Decompress_1(ByteDecode_1(m))`
-    ///
-    /// `ByteDecode_1` is just `BytesToBits`.
-    /// `Decompress_1` maps set bits to Q/2.
-    fn from_message_bits(m: Message) -> Self {
-        let mut r = Self::zero();
-
-        for (i, byte) in m.0.iter().enumerate() {
-            for bit in 0..8 {
-                r.0[i * 8 + bit] = ct_select_i16(byte >> bit & 1, Q_HALF, 0);
-            }
-        }
-
-        r
-    }
-
-    /// This is `ByteEncode_1(Compress_1(m))`
-    fn to_message_bits(&self) -> Message {
-        let mut r = Message([0; 32]);
-
-        for (i, r) in r.0.iter_mut().enumerate() {
-            *r = compress_1_x8(&self.0[i * 8..(i + 1) * 8].try_into().unwrap());
-        }
-
-        r
-    }
-
     /// This is `ByteEncode_4(Compress_4(v))`
     ///
     /// Each pair of coefficients becomes one byte, low nibble first.
@@ -870,58 +682,14 @@ impl Coeffs<N, Normal> {
     }
 }
 
-impl<const C: usize> Coeffs<C, Normal> {
-    /// Simple addition
-    fn add(mut self, term: &Self) -> Self {
-        for (ss, tt) in self.0.iter_mut().zip(term.0.iter()) {
-            *ss += *tt;
-        }
-        self.reduce_in_place();
-        self
-    }
-
-    /// Simple subtraction
-    fn sub(mut self, term: &Self) -> Self {
-        for (ss, tt) in self.0.iter_mut().zip(term.0.iter()) {
-            *ss -= *tt;
-        }
-        self.reduce_in_place();
-        self
-    }
-}
-
-fn sample_cbd2(buf: &[u8; 128], out: &mut [i16; 256]) {
-    let (buf_chunks, _) = buf.as_chunks::<4>();
-    let (out_chunks, _) = out.as_chunks_mut::<8>();
-    for (in_bytes, out_coeffs) in buf_chunks.iter().zip(out_chunks.iter_mut()) {
-        let t = u32::from_le_bytes(*in_bytes);
-        let d = (t & 0x5555_5555) + ((t >> 1) & 0x5555_5555);
-
-        for (j, coeff) in out_coeffs.iter_mut().enumerate() {
-            let a = ((d >> (4 * j)) & 0x3) as i16;
-            let b = ((d >> (4 * j + 2)) & 0x3) as i16;
-            *coeff = a - b;
-        }
-    }
-}
-
 const K: usize = 3;
 const K_BYTE: u8 = K as u8;
 const DU: usize = 10;
 const DV: usize = 4;
 
-const Q: i16 = 3329;
-const Q_HALF: i16 = (Q + 1) / 2;
-const N: usize = 256;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shared_secret_debug() {
-        assert_eq!(format!("{:?}", SharedSecret([0u8; 32])), "SharedSecret(..)");
-    }
 
     #[test]
     fn pairwise() {
@@ -937,5 +705,94 @@ mod tests {
             EncapKey::from_bytes(&[0xffu8; 1184]).err(),
             Some(Error::OutOfRange)
         );
+    }
+
+    /// `Compress_d(x) = round((2^d / q) * x) mod 2^d`, in exact integer arithmetic.
+    fn compress_reference(x: i16, d: u32) -> u16 {
+        let (x, q) = (x as u32, Q as u32);
+        (((x << (d + 1)) + q) / (2 * q) % (1 << d)) as u16
+    }
+
+    /// `Decompress_d(y) = round((q / 2^d) * y)`, in exact integer arithmetic.
+    fn decompress_reference(y: u16, d: u32) -> i16 {
+        let (y, q) = (y as u32, Q as u32);
+        ((2 * q * y + (1 << d)) / (1 << (d + 1))) as i16
+    }
+
+    /// `ByteEncode_d(values)`: each value contributes `d` bits, least significant first.
+    fn byte_encode_reference<const B: usize>(values: &[u16], d: usize) -> [u8; B] {
+        assert_eq!(values.len() * d, B * 8);
+        let mut bytes = [0u8; B];
+        for (i, value) in values.iter().enumerate() {
+            for bit in 0..d {
+                let position = i * d + bit;
+                bytes[position / 8] |= ((value >> bit & 1) as u8) << (position % 8);
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn compress_4_exhaustive() {
+        for x in 0..Q {
+            assert_eq!(compress_4(x) as u16, compress_reference(x, 4), "x = {x}");
+        }
+    }
+
+    #[test]
+    fn compress_10_exhaustive() {
+        for x in 0..Q {
+            assert_eq!(compress_10(x), compress_reference(x, 10), "x = {x}");
+        }
+    }
+
+    #[test]
+    fn decompress_4_exhaustive() {
+        for y in 0..1 << 4 {
+            assert_eq!(decompress_4(y), decompress_reference(y, 4), "y = {y}");
+        }
+    }
+
+    #[test]
+    fn decompress_10_exhaustive() {
+        for y in 0..1 << 10 {
+            assert_eq!(decompress_10(y), decompress_reference(y, 10), "y = {y}");
+        }
+    }
+
+    #[test]
+    fn du_10_bytes_round_trip() {
+        // Every ten-bit value appears at every position.
+        for offset in 0..1 << 10 {
+            let values: [u16; K * N] = core::array::from_fn(|i| ((i + offset) % (1 << 10)) as u16);
+            let bytes = byte_encode_reference::<960>(&values, 10);
+
+            let coeffs = Coeffs::decompress_from_bytes_du_10(&bytes);
+            for (coeff, value) in coeffs.0.iter().zip(values) {
+                assert_eq!(*coeff, decompress_reference(value, 10));
+            }
+
+            let mut round_trip = [0u8; 960];
+            coeffs.compress_into_bytes_du_10(&mut round_trip);
+            assert_eq!(round_trip, bytes, "offset = {offset}");
+        }
+    }
+
+    #[test]
+    fn dv_4_bytes_round_trip() {
+        // Every four-bit value appears at every position.
+        for offset in 0..1 << 4 {
+            let values: [u16; N] = core::array::from_fn(|i| ((i + offset) % (1 << 4)) as u16);
+            let bytes = byte_encode_reference::<128>(&values, 4);
+
+            let coeffs = Coeffs::decompress_from_bytes_dv_4(&bytes);
+            for (coeff, value) in coeffs.0.iter().zip(values) {
+                assert_eq!(*coeff, decompress_reference(value, 4));
+            }
+
+            let mut round_trip = [0u8; 128];
+            coeffs.compress_into_bytes_dv_4(&mut round_trip);
+            assert_eq!(round_trip, bytes, "offset = {offset}");
+        }
     }
 }

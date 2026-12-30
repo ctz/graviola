@@ -158,6 +158,7 @@ pub mod key_agreement {
         pub use crate::mid::p384::{PrivateKey, PublicKey, SharedSecret, StaticPrivateKey};
     }
 
+    pub use crate::mid::mlkem1024;
     pub use crate::mid::mlkem768;
 }
 
