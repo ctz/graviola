@@ -21,6 +21,15 @@ impl<const N: usize> PosInt<N> {
         }
     }
 
+    pub(crate) fn make_secret(&mut self) {
+        low::ct::secret_slice(&self.words);
+    }
+
+    pub(crate) fn make_public(&mut self) {
+        low::ct::public_slice(&self.words);
+        self.used = low::ct::into_public(self.used);
+    }
+
     /// Makes a minimum-width, single-word value.
     pub(crate) fn word(w: u64) -> Self {
         let mut r = Self::zero();
@@ -127,6 +136,24 @@ impl<const N: usize> PosInt<N> {
         Ok(out)
     }
 
+    // Mask a copy of `self` in which every word is bitwise-ANDed with `pattern`.
+    pub(crate) fn mask(&self, pattern: u64) -> Self {
+        let mut result = self.clone();
+        for digit in result.words.iter_mut() {
+            *digit &= pattern;
+        }
+        result
+    }
+
+    // Bitwise-OR each bit of `self` with the corresponding bit of `rhs`.
+    pub(crate) fn or(&self, rhs: &Self) -> Self {
+        let mut result = self.clone();
+        for i in 0..N {
+            result.words[i] |= rhs.words[i];
+        }
+        result
+    }
+
     #[allow(dead_code)]
     pub(crate) fn debug(&self, why: &str) {
         let mut bytes = [0u8; 1024];
@@ -183,7 +210,8 @@ impl<const N: usize> PosInt<N> {
 
         // We're not interested in handling the case where both `a` and `m` are even.
         // (steps 1 and 2 in HAC).  This fixes `g` as 1, so is eliminated.
-        if x.is_zero() || y.is_zero() || (x.is_even() && y.is_even()) {
+        if low::ct::into_public(x.is_zero()) || low::ct::into_public(y.is_zero()) ||
+            (low::ct::into_public(x.is_even()) && low::ct::into_public(y.is_even())) {
             return None;
         }
 
@@ -200,46 +228,43 @@ impl<const N: usize> PosInt<N> {
         c.expand(y);
         d.expand(x);
 
+        // Map a bool to all-ones or all-zeros.
+        fn to_mask(x: bool) -> u64 {
+            0u64.wrapping_sub(x as u64)
+        }
+
         loop {
-            if u.is_odd() && v.is_odd() {
-                if v.less_than(&u) {
-                    u = u.sub(&v);
-                    a = a.add_mod(&c, y);
-                    b = b.add_mod(&d, x);
-                } else {
-                    v = v.sub(&u);
-                    c = c.add_mod(&a, y);
-                    d = d.add_mod(&b, x);
-                }
-            }
+            let uv_odd = to_mask(u.is_odd()) & to_mask(v.is_odd());
+            let v_lt_u = to_mask(v.less_than(&u));
 
-            assert!(u.is_even() || v.is_even());
+            u = u.sub(&v.mask(uv_odd & v_lt_u));
+            a = a.add_mod(&c.mask(uv_odd & v_lt_u), y);
+            b = b.add_mod(&d.mask(uv_odd & v_lt_u), x);
+            v = v.sub(&u.mask(uv_odd & !v_lt_u));
+            c = c.add_mod(&a.mask(uv_odd & !v_lt_u), y);
+            d = d.add_mod(&b.mask(uv_odd & !v_lt_u), x);
 
-            if u.is_even() {
-                u = u.shift_right_1();
+            assert!(low::ct::into_public(u.is_even()) || low::ct::into_public(v.is_even()));
 
-                if a.is_odd() || b.is_odd() {
-                    a = a.add_shift_right_1(y);
-                    b = b.add_shift_right_1(x);
-                } else {
-                    a = a.shift_right_1();
-                    b = b.shift_right_1();
-                }
-            } else {
-                v = v.shift_right_1();
+            let u_even = to_mask(u.is_even());
 
-                if c.is_odd() || d.is_odd() {
-                    c = c.add_shift_right_1(y);
-                    d = d.add_shift_right_1(x);
-                } else {
-                    c = c.shift_right_1();
-                    d = d.shift_right_1();
-                }
-            }
+            u = u.shift_right_1().mask(u_even).or(&u.mask(!u_even));
+            v = v.shift_right_1().mask(!u_even).or(&v.mask(u_even));
 
-            if v.is_zero() {
-                match u.len_bits() {
-                    1 => return Some(a),
+            let ab_odd = to_mask(a.is_odd()) | to_mask(b.is_odd());
+            let cd_odd = to_mask(c.is_odd()) | to_mask(d.is_odd());
+
+            a = a.add_shift_right_1(y).mask(u_even & ab_odd).or(&a.shift_right_1().mask(u_even & !ab_odd)).or(&a.mask(!u_even));
+            b = b.add_shift_right_1(x).mask(u_even & ab_odd).or(&b.shift_right_1().mask(u_even & !ab_odd)).or(&b.mask(!u_even));
+            c = c.add_shift_right_1(y).mask(!u_even & cd_odd).or(&c.shift_right_1().mask(!u_even & !cd_odd)).or(&c.mask(u_even));
+            d = d.add_shift_right_1(x).mask(!u_even & cd_odd).or(&d.shift_right_1().mask(!u_even & !cd_odd)).or(&d.mask(u_even));
+
+            if low::ct::into_public(v.is_zero()) {
+                match low::ct::into_public(u.len_bits()) {
+                    1 => {
+                        a.used = low::bignum_digitsize(&a.words);
+                        return Some(a)
+                    },
                     _ => return None,
                 }
             }
@@ -265,8 +290,8 @@ impl<const N: usize> PosInt<N> {
     /// Returns `self` >> 1.
     pub(crate) fn shift_right_1(&self) -> Self {
         let mut r = Self::zero();
-        r.used = self.used;
-        low::bignum_shr_small(r.as_mut_words(), self.as_words(), 1);
+        r.used = N;
+        low::bignum_shr_small(&mut r.words, &self.words, 1);
         r
     }
 
@@ -717,8 +742,8 @@ impl<const N: usize> PosInt<N> {
         // when reduced by m (M := |m|).  So we can copy these top words
         // in directly.
         let limit = r.used.saturating_sub(1);
-        let i = self.used.saturating_sub(limit);
-        r.words[..limit].copy_from_slice(&self.words[i..self.used]);
+        let i = N.saturating_sub(limit);
+        r.words[..limit].copy_from_slice(&self.words[i..N]);
 
         // For the remaining bits, we double-and-add them.
         for j in (0..i).rev() {
@@ -764,15 +789,15 @@ impl<const N: usize> PosInt<N> {
     #[must_use]
     pub(crate) fn add_shift_right_1(&self, b: &Self) -> Self {
         let mut tmp = Self::zero();
-        let carry = low::bignum_add(&mut tmp.words, self.as_words(), b.as_words());
-        tmp.used = low::bignum_digitsize(&tmp.words);
+        let carry = low::bignum_add(&mut tmp.words, &self.words, b.as_words());
+        tmp.used = N;
 
         let mut r = Self::zero();
-        low::bignum_shr_small(&mut r.words, tmp.as_words(), 1);
+        low::bignum_shr_small(&mut r.words, &tmp.words, 1);
         r.used = tmp.used;
 
         // insert carry at top
-        r.words[r.used - 1] |= carry << 63;
+        r.words[N - 1] |= carry << 63;
 
         r
     }
@@ -857,7 +882,7 @@ impl<const N: usize> DerefMut for SecretPosInt<N> {
 
 impl<const N: usize> Drop for SecretPosInt<N> {
     fn drop(&mut self) {
-        low::zeroise(self.as_mut_words());
+        low::zeroise(&mut self.words);
         low::zeroise_value(&mut self.used);
     }
 }

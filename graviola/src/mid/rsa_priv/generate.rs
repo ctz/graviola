@@ -7,7 +7,7 @@
 //! <https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf>
 
 use crate::Error;
-use crate::low::{PosInt, zeroise};
+use crate::low::{zeroise, PosInt};
 use crate::mid::rng::RandomSource;
 
 /// Supported RSA key sizes for key generation.
@@ -87,9 +87,12 @@ pub(super) fn generate_key(
         }
 
         // arrange that q < p
-        let (p, q) = if q.less_than(&p) { (p, q) } else { (q, p) };
+        let (mut p, mut q) = if q.less_than(&p) { (p, q) } else { (q, p) };
 
-        let n: super::RsaPosIntModN = PosInt::mul(&p, &q);
+        p.make_secret();
+        q.make_secret();
+
+        let mut n: super::RsaPosIntModN = PosInt::mul(&p, &q);
         let e = PosInt::word(PUBLIC_EXPONENT.into());
 
         let one = PosInt::one();
@@ -97,7 +100,7 @@ pub(super) fn generate_key(
         let q_1: super::RsaPosIntModP = q.sub(&one);
         let phi = PosInt::mul(&p_1, &q_1);
 
-        let d = match e.invert_vartime(&phi) {
+        let mut d = match e.invert_vartime(&phi) {
             Some(d) => d,
             None => {
                 // That means e is not coprime with phi; because e is prime, that means
@@ -108,10 +111,17 @@ pub(super) fn generate_key(
             }
         };
 
-        let iqmp = q.mod_inverse(&p);
-        let dp = d.reduce_even(&p_1);
-        let dq = d.reduce_even(&q_1);
+        let mut iqmp = q.mod_inverse(&p);
+        let mut dp = d.reduce_even(&p_1);
+        let mut dq = d.reduce_even(&q_1);
 
+        p.make_public();
+        q.make_public();
+        d.make_public();
+        dp.make_public();
+        dq.make_public();
+        iqmp.make_public();
+        n.make_public();
         return super::RsaPrivateKey::new(p, q, d, dp, dq, iqmp, n, PUBLIC_EXPONENT);
     }
 }
